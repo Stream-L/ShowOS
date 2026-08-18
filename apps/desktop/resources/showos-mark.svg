@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="title desc">
+  <title id="title">ShowOS</title>
+  <desc id="desc">由节目推进轨迹和舞台提示灯组成的 ShowOS 标志</desc>
+  <rect width="64" height="64" rx="12" fill="#13201d"/>
+  <path d="M17 19.5C17 14.8 20.8 11 25.5 11H45v8H26.5c-1.4 0-2.5 1.1-2.5 2.5s1.1 2.5 2.5 2.5h11C45 24 51 30 51 37.5S45 51 37.5 51H18v-8h18.5c4.1 0 6.5-2.1 6.5-5.5S40.6 32 36.5 32h-11C20.8 32 17 28.2 17 23.5z" fill="#38c6a0"/>
+  <circle cx="45" cy="15" r="4" fill="#efb451"/>
+  <path d="M18 43h10l-4.7 8H18z" fill="#f4f7f6" opacity=".92"/>
+</svg>

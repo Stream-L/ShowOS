@@ -1,0 +1,29 @@
+{
+  "name": "showos",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Program-driven control system for campus and small-stage shows",
+  "packageManager": "pnpm@10.15.0",
+  "engines": {
+    "node": ">=22 <25"
+  },
+  "scripts": {
+    "build": "corepack pnpm -r --if-present build",
+    "dev:desktop": "corepack pnpm --filter @showos/desktop dev",
+    "dev:web": "corepack pnpm --filter @showos/desktop dev:web",
+    "start:relay": "corepack pnpm --filter @showos/relay start",
+    "start:desktop": "corepack pnpm --filter @showos/desktop start",
+    "test": "corepack pnpm --filter @showos/domain build && corepack pnpm --filter @showos/protocol build && corepack pnpm --filter @showos/project-store build && corepack pnpm -r --if-present test",
+    "typecheck": "corepack pnpm -r --if-present typecheck"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.2",
+    "vitest": "^3.2.4"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "electron",
+      "esbuild"
+    ]
+  }
+}

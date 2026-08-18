@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ShowOS 中控 - 校园迎新晚会 2026</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body class="runtime-window-body">
+    <main class="runtime-view standalone-runtime">
+      <div class="runtime-topline">
+        <div><span class="live-chip">彩排运行</span><strong>校园迎新晚会 2026</strong></div>
+        <div><span><i class="dot good"></i>主屏</span><span><i class="dot good"></i>舞台副屏</span><span><i class="dot good"></i>6 个岗位终端</span><button class="quiet-button light" id="closeRuntime">关闭中控</button></div>
+      </div>
+      <div class="runtime-layout">
+        <aside class="runtime-queue">
+          <div class="runtime-section-head"><span>节目队列</span><b id="queuePosition">04 / 08</b></div>
+          <div class="queue-item done"><small>01 · 已结束</small><b>开场倒计时</b><time>01:02</time></div>
+          <div class="queue-item done"><small>02 · 已结束</small><b>开场舞《逐光》</b><time>04:22</time></div>
+          <div class="queue-item done"><small>03 · 已结束</small><b>主持开场</b><time>03:14</time></div>
+          <div class="queue-item current" id="queueProgram04" data-index="04"><small id="queueProgram04Status">04 · 已准备</small><b>歌曲《星河》</b><time>04:10</time></div>
+          <div class="queue-item warning" id="queueProgram05"><small id="queueProgram05Status">05 · 下一节目 · 配置警告</small><b>互动抽奖</b><time>08:00</time></div>
+          <div class="queue-item" id="queueProgram06" hidden><small>06 · 下一节目</small><b>相声《新社团》</b><time>09:00</time></div>
+        </aside>
+
+        <section class="runtime-control">
+          <div class="now-label"><span id="runtimeModeLabel">04 · 当前节目 · 媒体驱动</span><strong id="runtimeState">准备 · 主屏黑场</strong></div>
+          <h1 id="runtimeProgramName">歌曲《星河》</h1>
+          <div class="runtime-clock" id="runtimeClock">00:00.0</div>
+          <div class="time-track"><i id="timeProgress"></i></div>
+          <div class="barrage-control-bar">
+            <div><span>内网弹幕</span><b id="barrageState">隐藏</b></div>
+            <button class="secondary-button" id="toggleBarrage">显示弹幕</button>
+            <button class="quiet-button light" id="clearBarrage">清屏</button>
+          </div>
+          <div class="runtime-actions">
+            <button class="control-button primary" id="startControl">开始并出画面</button>
+            <button class="control-button" id="pauseControl" disabled>暂停</button>
+            <button class="control-button" id="endControl">手动结束</button>
+          </div>
+          <div class="next-block"><span>下一节目</span><b id="runtimeNextName">05 · 互动抽奖</b><small id="runtimeNextMeta">后台奖品尚未确认</small><button class="secondary-button" id="prepareNext">准备下一节目</button></div>
+          <div class="runtime-instructions" id="runtimeInstructions"><div><b>灯光</b><span>前奏结束后切星空主场</span></div><div><b>音响</b><span>伴奏已预载，等待中控开始</span></div><div><b>主持</b><span>歌曲尾声到侧台准备抽奖</span></div></div>
+        </section>
+
+        <aside class="projection-panel">
+          <div class="runtime-section-head"><span>输出监看</span><b>实时</b></div>
+          <div class="screen-preview"><div class="black-output" id="mainScreenCanvas"><span id="mainScreenEyebrow">MAIN OUTPUT</span><b id="mainScreenTitle">黑场</b><div class="prototype-barrage" id="prototypeBarrage" hidden>欢迎来到校园迎新晚会</div></div><small id="mainScreenStatus">主屏 · 媒体已预载 · 等待手动开始</small></div>
+          <div class="side-screen-preview"><span>舞台副屏 · HTML 小组件</span><b id="sideScreenTitle">歌曲《星河》</b><small id="sideScreenMeta">program-title-widget · 演唱：林晓</small></div>
+          <div class="terminal-preview"><span>主持终端</span><b id="previewCurrent">当前：04 · 歌曲《星河》</b><p id="previewInstruction">歌曲尾声到侧台准备抽奖</p><small id="previewNext">下一节目：05 · 互动抽奖</small></div>
+          <section class="runtime-staff-instructions"><span>当前岗位指令</span><div><b>灯光</b><p>04 歌曲《星河》：尾声压暗主光</p></div><div><b>主持</b><p>05 互动抽奖：本节目结束前到侧台候场</p></div></section>
+          <div class="event-strip"><span>最近事件</span><div id="eventText">20:08:31　歌曲节目已准备，主屏黑场</div></div>
+        </aside>
+      </div>
+    </main>
+    <script src="runtime.js"></script>
+  </body>
+</html>

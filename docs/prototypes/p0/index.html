@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ShowOS P0 Prototype</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="desktop-app" id="desktopApp">
+      <header class="topbar">
+        <div class="brand-block">
+          <span class="brand-mark">S</span>
+          <div>
+            <strong>ShowOS</strong>
+            <span>校园迎新晚会 2026</span>
+          </div>
+        </div>
+        <div class="topbar-status">
+          <span class="status-item"><i class="dot good"></i>资源正常</span>
+          <span class="status-item"><i class="dot good"></i>主屏已连接</span>
+          <span class="status-item"><i class="dot good"></i>6 个岗位终端</span>
+          <button class="quiet-button" data-view="terminal">岗位终端预览</button>
+        </div>
+      </header>
+
+      <aside class="sidebar" aria-label="工程导航">
+        <div class="phase-label">筹备</div>
+        <button class="nav-item" data-view="overview"><span>01</span>工程概览</button>
+        <button class="nav-item active" data-view="programs"><span>02</span>节目流程</button>
+        <button class="nav-item" data-view="resources"><span>03</span>资源池</button>
+        <button class="nav-item" data-view="roles"><span>04</span>岗位与指令</button>
+        <button class="nav-item" data-view="barrage"><span>05</span>弹幕设置</button>
+        <button class="nav-item" data-view="preflight"><span>05</span>演出检查</button>
+        <div class="phase-label runtime-label">执行</div>
+        <button class="nav-item runtime-nav" id="openRuntime"><span>LIVE</span>打开中控窗口</button>
+        <div class="sidebar-footer">
+          <span>工程版本</span>
+          <strong>Rev. 24</strong>
+        </div>
+      </aside>
+
+      <main class="workspace">
+        <section class="view active" id="view-programs" data-view-name="programs">
+          <div class="page-heading">
+            <div>
+              <p class="eyebrow">节目流程</p>
+              <h1>按演出顺序组织节目</h1>
+            </div>
+            <div class="heading-actions">
+              <span class="summary-stat"><b id="programCount">8</b> 个节目</span>
+              <span class="summary-stat"><b>42:30</b> 预计时长</span>
+              <button class="primary-button" id="addProgram">+ 添加节目</button>
+            </div>
+          </div>
+
+          <div class="editor-layout">
+            <section class="program-panel" aria-label="节目列表">
+              <div class="section-toolbar">
+                <strong>节目单</strong>
+                <button class="icon-button" title="更多节目操作" aria-label="更多节目操作">...</button>
+              </div>
+              <ol class="program-list" id="programList">
+                <li class="program-row" data-program="开场倒计时" data-mode="媒体驱动" data-category="开场短片" data-duration="01:00">
+                  <span class="drag-handle">::</span><span class="program-index">01</span>
+                  <span class="program-copy"><b>开场倒计时</b><small>媒体驱动 · 开场短片</small></span><time>01:00</time>
+                </li>
+                <li class="program-row selected" data-program="开场舞《逐光》" data-mode="现场控制" data-category="歌舞" data-duration="04:20">
+                  <span class="drag-handle">::</span><span class="program-index">02</span>
+                  <span class="program-copy"><b>开场舞《逐光》</b><small>现场控制 · 歌舞</small></span><time>04:20</time>
+                </li>
+                <li class="program-row" data-program="主持开场" data-mode="现场控制" data-category="主持串场" data-duration="03:00">
+                  <span class="drag-handle">::</span><span class="program-index">03</span>
+                  <span class="program-copy"><b>主持开场</b><small>现场控制 · 主持串场</small></span><time>03:00</time>
+                </li>
+                <li class="program-row" data-program="歌曲《星河》" data-mode="媒体驱动" data-category="歌曲" data-duration="04:10">
+                  <span class="drag-handle">::</span><span class="program-index">04</span>
+                  <span class="program-copy"><b>歌曲《星河》</b><small>媒体驱动 · 歌曲</small></span><time>04:10</time>
+                </li>
+                <li class="program-row warning" data-program="互动抽奖" data-mode="现场控制" data-category="互动" data-duration="08:00">
+                  <span class="drag-handle">::</span><span class="program-index">05</span>
+                  <span class="program-copy"><b>互动抽奖</b><small>缺少主屏资源</small></span><time>08:00</time>
+                </li>
+                <li class="program-row" data-program="相声《新社团》" data-mode="现场控制" data-category="语言" data-duration="09:00">
+                  <span class="drag-handle">::</span><span class="program-index">06</span>
+                  <span class="program-copy"><b>相声《新社团》</b><small>现场控制 · 语言</small></span><time>09:00</time>
+                </li>
+                <li class="program-row" data-program="年度回顾" data-mode="媒体驱动" data-category="回顾短片" data-duration="06:00">
+                  <span class="drag-handle">::</span><span class="program-index">07</span>
+                  <span class="program-copy"><b>年度回顾</b><small>媒体驱动 · 回顾短片</small></span><time>06:00</time>
+                </li>
+                <li class="program-row" data-program="谢幕与合影" data-mode="现场控制" data-category="谢幕" data-duration="07:00">
+                  <span class="drag-handle">::</span><span class="program-index">08</span>
+                  <span class="program-copy"><b>谢幕与合影</b><small>现场控制 · 谢幕</small></span><time>07:00</time>
+                </li>
+              </ol>
+            </section>
+
+            <section class="detail-panel">
+              <div class="detail-title">
+                <div>
+                  <span class="type-badge" id="detailMode">现场控制</span>
+                  <h2 id="detailName">开场舞《逐光》</h2>
+                </div>
+                <button class="danger-link">删除节目</button>
+              </div>
+
+              <div class="form-grid">
+                <label>节目名称<input id="programNameInput" value="开场舞《逐光》" /></label>
+                <label>节目分类<input id="programCategoryInput" value="歌舞" /></label>
+                <label>运行方式<select id="programModeInput"><option>现场控制</option><option>媒体驱动</option></select></label>
+                <label>预计时长<input id="programDurationInput" value="04:20" /></label>
+              </div>
+
+              <div class="content-section">
+                <div class="section-title">
+                  <div><span>主屏输出</span><small>准备时预载，开始后出画面</small></div>
+                  <button class="secondary-button">更换资源</button>
+                </div>
+                <div class="resource-line">
+                  <div class="media-thumb"><span>MP4</span></div>
+                  <div class="resource-copy"><b>opening-dance-final.mp4</b><span>1920 × 1080 · H.264 / AAC · 04:20</span></div>
+                  <span class="check-label"><i class="dot good"></i>可播放</span>
+                </div>
+              </div>
+
+              <div class="content-section">
+                <div class="section-title"><div><span>切换与开场</span><small>主屏切换策略</small></div></div>
+                <div class="transition-settings">
+                  <label>节目准备时<select id="preStartDisplay"><option>主屏黑场</option><option>保持上一画面</option><option>显示节目封面</option></select></label>
+                  <label>开始方式<select id="startPolicy"><option>等待中控手动开始</option><option>准备完成后自动播放</option></select></label>
+                  <label>节目结束后<select id="postEndDisplay"><option>主屏黑场</option><option>定格最后一帧</option><option>保持节目画面</option></select></label>
+                  <div class="transition-summary" id="transitionSummary"><span>准备节目</span><i>→</i><b>主屏黑场</b><i>→</i><b>手动开始</b><i>→</i><span>出画面并播放</span><i>→</i><b>结束后黑场</b></div>
+                </div>
+              </div>
+
+              <div class="content-section two-column-section">
+                <div>
+                  <div class="section-title"><div><span>舞台副屏</span><small>独立资源 · 观众可见</small></div><button class="secondary-button">更换资源</button></div>
+                  <div class="resource-line side-resource"><div class="media-thumb html-thumb"><span>HTML</span></div><div class="resource-copy"><b>program-title-widget</b><span>html/program-title/widget.json · 本地沙箱</span></div><span class="check-label"><i class="dot good"></i>可展示</span></div>
+                </div>
+                <div>
+                  <div class="section-title"><div><span>岗位指令</span><small>3 条</small></div><button class="secondary-button">+ 添加</button></div>
+                  <div class="instruction-list">
+                    <button data-instruction data-role="灯光" data-summary="音乐起后切蓝金主场"><b>灯光</b><span>音乐起后切蓝金主场</span><i>查看</i></button>
+                    <button data-instruction data-role="音响" data-summary="确认视频内嵌音频已开"><b>音响</b><span>确认视频内嵌音频已开</span><i>查看</i></button>
+                    <button data-instruction data-role="主持" data-summary="节目尾声到侧台候场"><b>主持</b><span>节目尾声到侧台候场</span><i>查看</i></button>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
+        </section>
+
+        <section class="view placeholder-view" id="view-overview" data-view-name="overview">
+          <div class="page-heading"><div><p class="eyebrow">工程概览</p><h1>校园迎新晚会 2026</h1></div><button class="primary-button" id="chooseShow">打开其他 Show</button></div>
+          <div class="project-path"><span>当前工程</span><code>D:\Shows\校园迎新晚会 2026.showos</code><button id="copyProjectPath">复制路径</button></div>
+          <div class="metric-band"><div><span>节目</span><b>8</b></div><div><span>资源</span><b>14</b></div><div><span>岗位</span><b>6</b></div><div><span>待处理</span><b class="warning-text">1</b></div></div>
+          <div class="overview-section"><h2>演出准备度</h2><div class="progress-track"><i></i></div><p>节目流程、主屏与岗位指令已配置。互动抽奖仍缺少主屏资源。</p></div>
+        </section>
+
+        <section class="view placeholder-view" id="view-resources" data-view-name="resources">
+          <div class="page-heading"><div><p class="eyebrow">资源池</p><h1>Show 项目资源</h1></div><div class="heading-actions"><button class="secondary-button" id="rescanResources">重新扫描目录</button><button class="primary-button" id="importResources">+ 导入到资源池</button></div></div>
+          <div class="project-path resource-path"><span>资源目录</span><code>D:\Shows\校园迎新晚会 2026.showos\resources</code><strong id="scanState">已识别 14 个文件</strong></div>
+          <div class="resource-table"><div class="table-head"><span>资源</span><span>项目内路径</span><span>引用</span><span>检查</span></div><div><b>opening-dance-final.mp4</b><span>video/opening-dance-final.mp4</span><span>开场舞《逐光》</span><span class="ok-text">可播放</span></div><div><b>annual-review.mp4</b><span>video/annual-review.mp4</span><span>年度回顾</span><span class="ok-text">可播放</span></div><div><b>lottery-placeholder.png</b><span>image/lottery-placeholder.png</span><span>未引用</span><span class="warning-text">新识别</span></div><div><b>ending-music.wav</b><span>audio/ending-music.wav</span><span>谢幕与合影</span><span class="ok-text">可播放</span></div></div>
+        </section>
+
+        <section class="view placeholder-view" id="view-roles" data-view-name="roles">
+          <div class="page-heading"><div><p class="eyebrow">岗位与指令</p><h1>各岗位只看需要的信息</h1></div><button class="primary-button">+ 新建岗位</button></div>
+          <section class="terminal-access-config"><div><span>岗位终端</span><strong>http://192.168.1.36:17640</strong><small>当前加入码 7F3A91</small></div><label>加入码方式<select id="terminalCodeMode"><option value="random">每次随机</option><option value="fixed">固定到本 Show</option></select></label><label id="fixedCodeField" hidden>固定加入码<input value="STAGE1" maxlength="6" /></label><button class="secondary-button">复制接入信息</button></section>
+          <div class="role-grid"><button data-role-card data-name="主持" data-description="接收串场、报幕和流程衔接信息" data-terminal-count="2"><b>主持</b><span>8 条指令 · 2 个终端</span></button><button data-role-card data-name="演员" data-description="接收候场、上场和节目准备信息" data-terminal-count="1"><b>演员</b><span>12 条指令 · 1 个终端</span></button><button data-role-card data-name="灯光" data-description="接收节目灯光变化和执行时机" data-terminal-count="1"><b>灯光</b><span>7 条指令 · 1 个终端</span></button><button data-role-card data-name="音响" data-description="接收媒体、话筒和音频执行提示" data-terminal-count="1"><b>音响</b><span>9 条指令 · 1 个终端</span></button><button data-role-card data-name="后台" data-description="接收场务、道具和人员调度提示" data-terminal-count="1"><b>后台</b><span>10 条指令 · 1 个终端</span></button></div>
+        </section>
+
+        <section class="view placeholder-view" id="view-preflight" data-view-name="preflight">
+          <div class="page-heading"><div><p class="eyebrow">演出检查</p><h1>正式运行前确认关键条件</h1></div><button class="primary-button">重新检查</button></div>
+          <div class="check-list"><div class="pass"><b>节目流程</b><span>8 个节目顺序有效</span><strong>通过</strong></div><div class="pass"><b>媒体兼容性</b><span>13 个资源可在本机播放</span><strong>通过</strong></div><div class="fail"><b>输出配置</b><span>互动抽奖缺少主屏资源</span><strong>需处理</strong></div><div class="pass"><b>岗位终端</b><span>6 个终端在线</span><strong>通过</strong></div></div>
+        </section>
+
+        <section class="view terminal-desktop-view" id="view-terminal" data-view-name="terminal">
+          <div class="terminal-access-workbench">
+            <aside class="terminal-access-console">
+              <p class="eyebrow">终端接入</p><h1>分别复制地址与加入码</h1>
+              <div class="access-card"><span>岗位终端</span><code>http://192.168.1.36:17640</code><button class="quiet-button" data-copy-value="http://192.168.1.36:17640">复制地址</button><strong>7F3A91</strong><button class="quiet-button" data-copy-value="7F3A91">复制加入码</button></div>
+              <div class="access-card"><span>观众弹幕</span><code>http://192.168.1.36:17650/?code=K8M4QD</code><button class="quiet-button" data-copy-value="http://192.168.1.36:17650/?code=K8M4QD">复制地址</button><strong>K8M4QD</strong><button class="quiet-button" data-copy-value="K8M4QD">复制加入码</button></div>
+            </aside>
+            <div class="terminal-frame">
+            <div class="terminal-screen">
+              <div class="terminal-header"><div><span class="brand-mark small">S</span><b>主持端</b></div><span><i class="dot good"></i>同步中</span></div>
+              <div class="terminal-body">
+                <span class="terminal-kicker">当前节目 · 02 / 08</span>
+                <h1>开场舞<br />《逐光》</h1>
+                <div class="terminal-time">03:42</div>
+                <div class="prompt-band"><span>你的提示</span><b>节目尾声到侧台候场</b></div>
+                <div class="terminal-query"><label>查询节目预计开始时间<select data-program-query><option value="02">02 · 开场舞《逐光》</option><option value="03" selected>03 · 主持开场</option><option value="04">04 · 歌曲《星河》</option><option value="05">05 · 互动抽奖</option></select></label><strong data-program-estimate>03 · 主持开场 · 预计 20:16</strong><small>根据当前进度和后续节目预计时长计算</small></div>
+                <div class="terminal-next"><span>下一节目</span><b>03 · 主持开场</b><small>预计 3 分钟</small></div>
+              </div>
+              <div class="terminal-footer"><span>校园迎新晚会 2026</span><span>Rev. 18</span></div>
+            </div>
+            </div>
+          </div>
+          <button class="quiet-button terminal-back" data-view="programs">返回工程</button>
+        </section>
+      </main>
+    </div>
+
+    <div class="mobile-terminal" id="mobileTerminal">
+      <header><div><span class="brand-mark small">S</span><b>主持端</b></div><span><i class="dot good"></i>同步中</span></header>
+      <main>
+        <span class="terminal-kicker">当前节目 · 02 / 08</span>
+        <h1>开场舞<br />《逐光》</h1>
+        <div class="terminal-time">03:42</div>
+        <section class="prompt-band"><span>你的提示</span><b>节目尾声到侧台候场</b></section>
+        <section class="terminal-query"><label>查询节目预计开始时间<select data-program-query><option value="02">02 · 开场舞《逐光》</option><option value="03" selected>03 · 主持开场</option><option value="04">04 · 歌曲《星河》</option><option value="05">05 · 互动抽奖</option></select></label><strong data-program-estimate>03 · 主持开场 · 预计 20:16</strong><small>根据当前进度和后续节目预计时长计算</small></section>
+        <section class="terminal-next"><span>下一节目</span><b>03 · 主持开场</b><small>预计 3 分钟</small></section>
+      </main>
+      <footer><span>校园迎新晚会 2026</span><span>Rev. 18</span></footer>
+    </div>
+
+    <dialog class="modal" id="showDialog">
+      <form method="dialog">
+        <div class="modal-heading"><div><span class="eyebrow">打开工程</span><h2>选择 Show 项目目录</h2></div><button class="icon-button" value="cancel" aria-label="关闭">×</button></div>
+        <label>项目路径<input value="D:\Shows\校园迎新晚会 2026.showos" /></label>
+        <div class="recent-projects"><span>最近打开</span><button value="recent"><b>校园迎新晚会 2026</b><code>D:\Shows\校园迎新晚会 2026.showos</code></button><button value="recent"><b>社团嘉年华</b><code>D:\Shows\社团嘉年华.showos</code></button></div>
+        <div class="modal-actions"><button class="quiet-button" value="cancel">取消</button><button class="primary-button" value="open">打开目录</button></div>
+      </form>
+    </dialog>
+
+    <dialog class="modal instruction-dialog" id="instructionDialog">
+      <form method="dialog">
+        <div class="modal-heading"><div><span class="eyebrow">岗位指令</span><h2>开场舞《逐光》</h2></div><button class="icon-button" value="cancel" aria-label="关闭">×</button></div>
+        <div class="instruction-form-grid">
+          <label>接收岗位<select id="instructionRole"><option>灯光</option><option>音响</option><option>主持</option><option>演员</option><option>后台</option></select></label>
+          <label>提示时机<select><option>上一节目运行时</option><option>本节目准备时</option><option>本节目运行时</option></select></label>
+          <label>优先级<select><option>普通</option><option>重要</option><option>紧急</option></select></label>
+        </div>
+        <label>终端短提示<input id="instructionSummary" value="音乐起后切蓝金主场" /></label>
+        <label>详细内容<textarea>开场前保持全暗。视频画面出现后 1 秒切蓝金主场，人物定点后增加正面光。</textarea></label>
+        <div class="instruction-output-preview"><span>岗位终端预览</span><b id="instructionPreviewRole">灯光</b><p id="instructionPreviewText">音乐起后切蓝金主场</p><small>当前节目：开场舞《逐光》</small></div>
+        <div class="modal-actions"><button class="danger-link" value="delete">删除指令</button><span></span><button class="quiet-button" value="cancel">取消</button><button class="primary-button" value="save">保存</button></div>
+      </form>
+    </dialog>
+
+    <dialog class="modal role-dialog" id="roleDialog">
+      <form method="dialog">
+        <div class="modal-heading"><div><span class="eyebrow">岗位设置</span><h2 id="roleDialogTitle">主持</h2></div><button class="icon-button" value="cancel" aria-label="关闭">×</button></div>
+        <div class="role-settings-grid">
+          <label>岗位名称<input id="roleNameInput" value="主持" /></label>
+          <label>岗位说明<input id="roleDescriptionInput" value="接收串场、报幕和流程衔接信息" /></label>
+        </div>
+        <fieldset class="terminal-fields"><legend>岗位终端显示</legend><label><input type="checkbox" checked /> 当前节目与计时</label><label><input type="checkbox" checked /> 下一节目</label><label><input type="checkbox" checked /> 本岗位指令</label><label><input type="checkbox" /> 主屏输出缩略图</label></fieldset>
+        <div class="role-device-line"><div><span>在线终端</span><b id="roleTerminalCount">2 个</b></div><button class="secondary-button" value="devices">管理终端</button></div>
+        <div class="role-instruction-summary" id="roleInstructionSummary"><div><span>节目</span><span>提示时机</span><span>指令</span></div><div><b>开场舞《逐光》</b><span>节目运行时</span><span>节目尾声到侧台候场</span></div><div><b>主持开场</b><span>节目准备时</span><span>确认两位主持均已就位</span></div><div><b>歌曲《星河》</b><span>上一节目运行时</span><span>准备歌曲节目串词</span></div></div>
+        <div class="modal-actions"><button class="danger-link" value="delete">删除岗位</button><span></span><button class="quiet-button" value="cancel">取消</button><button class="primary-button" value="save">保存</button></div>
+      </form>
+    </dialog>
+
+    <input class="visually-hidden" id="resourceFileInput" type="file" multiple />
+
+    <script src="app.js"></script>
+  </body>
+</html>

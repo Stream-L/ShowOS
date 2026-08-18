@@ -1,0 +1,34 @@
+{
+  "name": "@showos/desktop",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./out/main/index.mjs",
+  "scripts": {
+    "build": "electron-vite build",
+    "dev": "corepack pnpm --filter @showos/domain build && corepack pnpm --filter @showos/project-store build && electron-vite dev",
+    "dev:web": "corepack pnpm --filter @showos/domain build && vite --config vite.config.ts",
+    "start": "electron .",
+    "preview": "vite preview --config vite.config.ts",
+    "test": "vitest run --config vitest.config.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@showos/domain": "workspace:*",
+    "@showos/protocol": "workspace:*",
+    "@showos/project-store": "workspace:*",
+    "lucide-react": "^0.468.0",
+    "react": "^19.1.1",
+    "react-dom": "^19.1.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.30",
+    "@types/react": "^19.1.10",
+    "@types/react-dom": "^19.1.7",
+    "@vitejs/plugin-react": "^4.5.2",
+    "electron": "^37.2.3",
+    "electron-vite": "^3.1.0",
+    "typescript": "^5.9.2",
+    "vite": "^6.3.5"
+  }
+}
