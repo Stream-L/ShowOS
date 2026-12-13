@@ -1,33 +1,47 @@
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, screen, shell } from "electron";
-import { DEFAULT_PROGRAM_ESTIMATE_MS, type RuntimeCommand, type RuntimeProgram } from "@showos/domain";
-import type { InstructionRecord, RoleRecord, TerminalAccessConfig } from "@showos/project-store";
+import { createProgramDraft, getCurrentProgram, timelineEnd, type RuntimeCommand } from "@showos/domain";
+import type { InstructionRecord, RoleRecord, SecondaryStageConfig, TerminalAccessConfig } from "@showos/project-store";
 import { ProjectStore } from "@showos/project-store";
-import { DESKTOP_CHANNELS } from "../shared/desktop-api.js";
+import { DESKTOP_CHANNELS, matchesTimelineProgress, type StageTarget, type TimelineProgressReport } from "../shared/desktop-api.js";
 import { BarrageServer } from "./barrage-server.js";
 import { readRelayClientConfig, RelayClient, type RelayConnectionInfo } from "./relay-client.js";
+import { mkdirSync as ensureProfileDirectory } from "node:fs";
 import { RuntimeAuthority } from "./runtime-authority.js";
+import { INITIAL_BLACKOUT, restoreBlackoutOutput, type BlackoutState } from "../shared/desktop-api.js";
 import { TerminalServer, type TerminalServerInfo } from "./terminal-server.js";
+import { readBlockedWordFile } from "./blocked-word-file.js";
 
 const currentDirectory = dirname(fileURLToPath(import.meta.url));
 let projectStore: ProjectStore;
 let runtimeAuthority: RuntimeAuthority;
+let secondaryRuntimeAuthority: RuntimeAuthority | null = null;
 let terminalServer: TerminalServer;
 let barrageServer: BarrageServer;
 let barrageHost = "127.0.0.1";
 let relayClient: RelayClient | null = null;
 let relayInfo: RelayConnectionInfo = { configured: false, status: "DISABLED", baseUrl: null, channelId: null, error: null };
 let editorWindow: BrowserWindow | null = null;
+const timelineProgress = new Map<StageTarget, TimelineProgressReport>();
 let runtimeWindow: BrowserWindow | null = null;
+let blackout = INITIAL_BLACKOUT;
 let mainOutputWindow: BrowserWindow | null = null;
 let secondaryOutputWindow: BrowserWindow | null = null;
 let isQuitting = false;
 let allowRuntimeClose = false;
 let runtimeClosePromptActive = false;
+let projectDialogActive = false;
 const terminalHost = process.argv.find((argument) => argument.startsWith("--terminal-host="))?.slice("--terminal-host=".length) || "127.0.0.1";
+
+const userData = app.getPath("userData");
+if (userData === join(app.getPath("appData"), app.getName())) {
+  const experimentProfile = join(app.getPath("appData"), "ShowOS Timeline Experiment");
+  ensureProfileDirectory(experimentProfile, { recursive: true });
+  app.setPath("userData", experimentProfile);
+}
 
 function createTerminalServer(): TerminalServer {
   const access = projectStore.getConfig().terminalAccessConfig;
@@ -50,20 +64,8 @@ async function restartTerminalServer(): Promise<TerminalServerInfo> {
   }
 }
 
-function createBlankProgram(): RuntimeProgram {
-  return {
-    id: randomUUID(),
-    name: "未命名节目",
-    category: "未分类",
-    runMode: "MANUAL",
-    expectedDurationMs: DEFAULT_PROGRAM_ESTIMATE_MS,
-    startPolicy: "MANUAL",
-    preStartBehavior: "BLACK",
-    postEndBehavior: "BLACK",
-    mainStageLabel: "",
-    secondaryStageLabel: "",
-    secondaryStageKind: "TEXT"
-  };
+function createBlankProgram(): ReturnType<typeof createProgramDraft> {
+  return createProgramDraft(randomUUID());
 }
 
 function rendererUrl(windowName: "editor" | "runtime" | "output", target?: "main" | "secondary"): URL | null {
@@ -77,7 +79,7 @@ function rendererUrl(windowName: "editor" | "runtime" | "output", target?: "main
 
 type WindowName = "editor" | "runtime" | "main-output" | "secondary-output";
 
-function createWindow(windowName: WindowName): BrowserWindow {
+function createWindow(windowName: WindowName, editSecondary = false): BrowserWindow {
   const isRuntime = windowName === "runtime";
   const isOutput = windowName.endsWith("-output");
   const target = windowName === "main-output" ? "main" : windowName === "secondary-output" ? "secondary" : undefined;
@@ -94,6 +96,8 @@ function createWindow(windowName: WindowName): BrowserWindow {
       preload: join(currentDirectory, "../preload/index.mjs"),
       contextIsolation: true,
       nodeIntegration: false,
+      backgroundThrottling: !isOutput,
+      ...(isOutput ? { autoplayPolicy: "no-user-gesture-required" as const } : {}),
       // The bundled preload is ESM. Electron cannot execute an ESM preload in
       // a sandboxed renderer; context isolation stays on and Node stays off.
       sandbox: false
@@ -125,22 +129,56 @@ function createWindow(windowName: WindowName): BrowserWindow {
   const rendererName: "editor" | "runtime" | "output" = windowName === "editor" ? "editor" : windowName === "runtime" ? "runtime" : "output";
   const url = rendererUrl(rendererName, target);
   if (url) {
+    if (editSecondary) url.searchParams.set("view", "secondary");
     void window.loadURL(url.toString());
   } else {
     void window.loadFile(join(currentDirectory, "../renderer/index.html"), {
-      query: { window: rendererName, ...(target ? { target } : {}) }
+      query: { window: rendererName, ...(target ? { target } : {}), ...(editSecondary ? { view: "secondary" } : {}) }
     });
   }
 
   return window;
 }
 
-async function openRuntimeWindow(): Promise<void> {
-  const snapshot = runtimeAuthority.getSnapshot();
-  const latestRevision = projectStore.getConfig().configurationRevision;
-  if (snapshot.configurationRevision !== latestRevision && (snapshot.state.programStatus === "READY" || snapshot.state.programStatus === "ENDED")) {
-    syncRuntimeConfiguration();
+function getSecondaryRuntimeAuthority(unlocked = projectStore.getConfig().secondaryStageConfig.unlocked): RuntimeAuthority | null {
+  if (!unlocked) return null;
+  return secondaryRuntimeAuthority ??= new RuntimeAuthority(projectStore, false, "secondary");
+}
+
+function getRuntimeAuthority(target: StageTarget): RuntimeAuthority {
+  if (target === "main") return runtimeAuthority;
+  if (target !== "secondary") throw new Error("未知中控面板。");
+  const authority = getSecondaryRuntimeAuthority();
+  if (!authority) throw new Error("请先在节目流程解锁副屏。");
+  return authority;
+}
+
+function dispatchStageCommand(target: StageTarget, command: RuntimeCommand) {
+  return getRuntimeAuthority(target).dispatch(command, readTimelineProgress(target, false)?.positionMs);
+}
+
+function autoSyncRuntime(target: StageTarget): void {
+  const authority = target === "main" ? runtimeAuthority : getSecondaryRuntimeAuthority();
+  const status = authority?.getSnapshot().state.programStatus;
+  if (status === "READY" || status === "ENDED") syncRuntimeConfiguration(target);
+}
+
+function openSecondaryEditor(): void {
+  if (!projectStore.getConfig().secondaryStageConfig.unlocked) throw new Error("请先在节目流程解锁副屏。");
+  if (!editorWindow || editorWindow.isDestroyed()) {
+    editorWindow = createWindow("editor", true);
+    editorWindow.on("closed", () => { editorWindow = null; });
+    return;
   }
+  if (editorWindow.isMinimized()) editorWindow.restore();
+  editorWindow.show();
+  editorWindow.focus();
+  editorWindow.webContents.send(DESKTOP_CHANNELS.showSecondaryEditor);
+}
+
+async function openRuntimeWindow(): Promise<void> {
+  autoSyncRuntime("main");
+  autoSyncRuntime("secondary");
   if (runtimeWindow && !runtimeWindow.isDestroyed()) {
     runtimeWindow.show();
     runtimeWindow.focus();
@@ -170,17 +208,24 @@ async function openRuntimeWindow(): Promise<void> {
   }
 }
 
-function syncRuntimeConfiguration(): ReturnType<RuntimeAuthority["getSnapshot"]> {
-  const snapshot = runtimeAuthority.getSnapshot();
+function syncRuntimeConfiguration(target: StageTarget = "main"): ReturnType<RuntimeAuthority["getSnapshot"]> {
+  const snapshot = getRuntimeAuthority(target).getSnapshot();
   const status = snapshot.state.programStatus;
   if (status !== "READY" && status !== "ENDED") {
     throw new Error("只能在节目准备或已结束状态载入最新配置。请先暂停现场编辑，结束当前节目后再同步。");
   }
   const config = projectStore.getConfig();
-  if (snapshot.configurationRevision === config.configurationRevision) return snapshot;
-  runtimeAuthority = new RuntimeAuthority(projectStore, true);
-  broadcastRuntimeSnapshot();
-  return runtimeAuthority.getSnapshot();
+  const revision = target === "main" ? config.configurationRevision : config.secondaryStageConfig.configurationRevision;
+  if (snapshot.configurationRevision === revision) return snapshot;
+  const updated = new RuntimeAuthority(projectStore, true, target);
+  if (target === "main") {
+    runtimeAuthority = updated;
+    broadcastRuntimeSnapshot();
+  } else {
+    secondaryRuntimeAuthority = updated;
+    broadcastSecondaryRuntimeSnapshot();
+  }
+  return updated.getSnapshot();
 }
 
 async function confirmRuntimeClose(): Promise<void> {
@@ -198,6 +243,7 @@ async function confirmRuntimeClose(): Promise<void> {
       cancelId: 2,
       noLink: true
     });
+    if (window !== runtimeWindow || window.isDestroyed()) return;
     if (result.response === 1) {
       window.hide();
       editorWindow?.show();
@@ -207,8 +253,14 @@ async function confirmRuntimeClose(): Promise<void> {
     if (result.response !== 0) return;
     const status = runtimeAuthority.getSnapshot().state.programStatus;
     if (status === "PLAYING" || status === "PAUSED") {
-      runtimeAuthority.dispatch({ type: "END_PROGRAM" });
+      runtimeAuthority.dispatch({ type: "END_PROGRAM" }, readTimelineProgress("main", false)?.positionMs);
       broadcastRuntimeSnapshot();
+    }
+    const secondary = getSecondaryRuntimeAuthority();
+    const secondaryStatus = secondary?.getSnapshot().state.programStatus;
+    if (secondaryStatus === "PLAYING" || secondaryStatus === "PAUSED") {
+      secondary?.dispatch({ type: "END_PROGRAM" }, readTimelineProgress("secondary", false)?.positionMs);
+      broadcastSecondaryRuntimeSnapshot();
     }
     allowRuntimeClose = true;
     window.close();
@@ -217,7 +269,22 @@ async function confirmRuntimeClose(): Promise<void> {
   }
 }
 
-function openOutputWindow(target: "main" | "secondary"): void {
+function readTimelineProgress(target: StageTarget, requireWindow = true): TimelineProgressReport | null {
+  const report = timelineProgress.get(target);
+  if (!report) return null;
+  const output = target === "main" ? mainOutputWindow : secondaryOutputWindow;
+  if (requireWindow && (!output || output.isDestroyed())) return null;
+  const authority = target === "main" ? runtimeAuthority : secondaryRuntimeAuthority;
+  return authority && matchesTimelineProgress(report, authority.getSnapshot()) ? report : null;
+}
+
+function publishTimelineProgress(target: StageTarget, report: TimelineProgressReport | null): void {
+  if (runtimeWindow && !runtimeWindow.isDestroyed()) {
+    runtimeWindow.webContents.send(DESKTOP_CHANNELS.timelineProgressChanged, target, report);
+  }
+}
+
+function openOutputWindow(target: StageTarget): void {
   const existing = target === "main" ? mainOutputWindow : secondaryOutputWindow;
   if (existing && !existing.isDestroyed()) {
     existing.show();
@@ -225,13 +292,14 @@ function openOutputWindow(target: "main" | "secondary"): void {
     return;
   }
   const output = createWindow(target === "main" ? "main-output" : "secondary-output");
+  output.webContents.setAudioMuted(blackout.outputs[target]);
   positionOutputWindow(output, target === "main" ? 1 : 2);
   if (target === "main") {
     mainOutputWindow = output;
-    output.on("closed", () => { mainOutputWindow = null; });
+    output.on("closed", () => { mainOutputWindow = null; publishTimelineProgress("main", null); });
   } else {
     secondaryOutputWindow = output;
-    output.on("closed", () => { secondaryOutputWindow = null; });
+    output.on("closed", () => { secondaryOutputWindow = null; publishTimelineProgress("secondary", null); });
   }
 }
 
@@ -268,6 +336,55 @@ function broadcastRuntimeSnapshot(): void {
   }
 }
 
+function broadcastSecondaryStageConfig(config: SecondaryStageConfig): void {
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (!window.isDestroyed()) window.webContents.send(DESKTOP_CHANNELS.secondaryStageConfigChanged, config);
+  }
+}
+
+function broadcastSecondaryRuntimeSnapshot(unlocked?: boolean): void {
+  const snapshot = getSecondaryRuntimeAuthority(unlocked)?.getSnapshot() ?? null;
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (!window.isDestroyed()) window.webContents.send(DESKTOP_CHANNELS.secondaryRuntimeSnapshotChanged, snapshot);
+  }
+}
+
+function publishBlackout(next: BlackoutState): void {
+  blackout = next;
+  if (mainOutputWindow && !mainOutputWindow.isDestroyed()) mainOutputWindow.webContents.setAudioMuted(next.outputs.main);
+  if (secondaryOutputWindow && !secondaryOutputWindow.isDestroyed()) secondaryOutputWindow.webContents.setAudioMuted(next.outputs.secondary);
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (!window.isDestroyed()) window.webContents.send(DESKTOP_CHANNELS.blackoutChanged, next);
+  }
+}
+
+function setBlackout(active: boolean): BlackoutState {
+  const entering = active && !blackout.active;
+  if (entering) publishBlackout({ active: true, outputs: { main: true, secondary: true } });
+  if (!blackout.active) return blackout;
+
+  const failures: string[] = [];
+  try {
+    if (entering || barrageServer.getSnapshot().displayEnabled) barrageServer.dispatch({ type: "HIDE" });
+  } catch {
+    failures.push("弹幕");
+  }
+  for (const target of ["main", "secondary"] as const) {
+    try {
+      const authority = target === "main" ? runtimeAuthority : getSecondaryRuntimeAuthority();
+      if (authority?.getSnapshot().state.programStatus !== "PLAYING") continue;
+      dispatchStageCommand(target, { type: "PAUSE_PROGRAM" });
+      if (target === "main") broadcastRuntimeSnapshot();
+      else broadcastSecondaryRuntimeSnapshot();
+    } catch {
+      failures.push(target === "main" ? "主屏节目" : "副屏节目");
+    }
+  }
+  if (failures.length) throw new Error("舞台已切黑并静音，以下项目停止失败：" + failures.join("、") + "。请再次解除保险以重试。");
+  if (!active) publishBlackout({ ...blackout, active: false });
+  return blackout;
+}
+
 function broadcastBarrageSnapshot(): void {
   const snapshot = barrageServer?.getSnapshot();
   if (!snapshot) return;
@@ -276,18 +393,18 @@ function broadcastBarrageSnapshot(): void {
   }
 }
 
-async function applyBarrageConfiguration(config: ReturnType<ProjectStore["getConfig"]>["barrageConfig"]): Promise<void> {
-  barrageServer.updateConfig(config);
-  if (!config.internalServiceEnabled) {
+async function applyBarrageConfiguration(config: ReturnType<ProjectStore["getConfig"]>["barrageConfig"], switchingProject = false): Promise<void> {
+  if (switchingProject) barrageServer.resetForProject(config);
+  else barrageServer.updateConfig(config);
+  if (config.internalServiceEnabled && !barrageServer.getInfo()) {
+    try {
+      await barrageServer.listen(barrageHost);
+    } catch {
+      barrageServer.close();
+      await barrageServer.listen(barrageHost, 0);
+    }
+  } else if (!config.internalServiceEnabled) {
     barrageServer.close();
-    return;
-  }
-  if (barrageServer.getInfo()) return;
-  try {
-    await barrageServer.listen(barrageHost);
-  } catch {
-    barrageServer.close();
-    await barrageServer.listen(barrageHost, 0);
   }
 }
 
@@ -298,8 +415,82 @@ function setRelayInfo(info: RelayConnectionInfo): void {
   }
 }
 
-async function replaceProject(projectRoot: string): Promise<ReturnType<ProjectStore["getConfig"]>> {
-  const nextStore = ProjectStore.open(projectRoot, [createBlankProgram()]);
+function defaultBlockedWordFile(): string {
+  const appPath = app.getAppPath();
+  return app.isPackaged ? join(appPath, "block_words.txt") : resolve(appPath, "..", "..", "block_words.txt");
+}
+
+function loadDefaultBlockedWords(): readonly string[] {
+  const path = defaultBlockedWordFile();
+  if (!existsSync(path)) return [];
+  try {
+    return readBlockedWordFile(path);
+  } catch (error) {
+    console.warn("ShowOS 无法读取默认词库", error instanceof Error ? error.message : "");
+    return [];
+  }
+}
+
+async function selectProjectPath(mode: "create" | "existing"): Promise<string | undefined> {
+  if (mode === "create") {
+    const options: Electron.SaveDialogOptions = {
+      title: "新建 .show 工程",
+      buttonLabel: "新建并切换",
+      defaultPath: join(dirname(projectStore.root), "新建演出.show"),
+      filters: [{ name: "ShowOS 工程", extensions: ["show", "showos"] }]
+    };
+    const result = editorWindow ? await dialog.showSaveDialog(editorWindow, options) : await dialog.showSaveDialog(options);
+    if (result.canceled || !result.filePath) return undefined;
+    return /\.(?:showos|show)$/i.test(result.filePath) ? result.filePath : `${result.filePath}.show`;
+  }
+  const options: Electron.OpenDialogOptions = {
+    properties: ["openDirectory"],
+    title: "切换 Show（选择 .show 或 .showos 工程目录）",
+    buttonLabel: "切换 Show",
+    defaultPath: dirname(projectStore.root)
+  };
+  const result = editorWindow ? await dialog.showOpenDialog(editorWindow, options) : await dialog.showOpenDialog(options);
+  return result.canceled ? undefined : result.filePaths[0];
+}
+
+async function confirmProjectChange(): Promise<boolean> {
+  const mainStatus = runtimeAuthority.getSnapshot().state.programStatus;
+  const secondaryStatus = getSecondaryRuntimeAuthority()?.getSnapshot().state.programStatus;
+  const active = [mainStatus, secondaryStatus].some((status) => status === "PLAYING" || status === "PAUSED");
+  if (!runtimeWindow && !mainOutputWindow && !secondaryOutputWindow && !active) return true;
+  const options: Electron.MessageBoxOptions = {
+    type: "question",
+    title: "切换 Show",
+    message: "切换工程将关闭当前中控和舞台输出。",
+    detail: "当前运行记录保存在原工程中。",
+    buttons: ["切换 Show", "取消"],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true
+  };
+  const result = editorWindow ? await dialog.showMessageBox(editorWindow, options) : await dialog.showMessageBox(options);
+  return result.response === 0;
+}
+
+async function selectAndReplaceProject(mode: "create" | "existing"): Promise<ReturnType<ProjectStore["getConfig"]> | null> {
+  if (projectDialogActive) return null;
+  projectDialogActive = true;
+  try {
+    const selected = await selectProjectPath(mode);
+    if (!selected) return null;
+    const path = resolve(selected);
+    const active = projectStore.root;
+    const sameProject = process.platform === "win32" ? path.toLowerCase() === active.toLowerCase() : path === active;
+    if (mode === "existing" && sameProject) return projectStore.getConfig();
+    if (!(await confirmProjectChange())) return null;
+    return await replaceProject(path, mode);
+  } finally {
+    projectDialogActive = false;
+  }
+}
+
+async function replaceProject(projectRoot: string, mode: "create" | "existing"): Promise<ReturnType<ProjectStore["getConfig"]>> {
+  const nextStore = ProjectStore.open(projectRoot, [createBlankProgram()], { mode, defaultBlockedWords: loadDefaultBlockedWords() });
   let nextAuthority: RuntimeAuthority;
   try {
     nextAuthority = new RuntimeAuthority(nextStore);
@@ -308,14 +499,17 @@ async function replaceProject(projectRoot: string): Promise<ReturnType<ProjectSt
     throw error;
   }
 
+  allowRuntimeClose = true;
   runtimeWindow?.close();
-  mainOutputWindow?.close();
-  secondaryOutputWindow?.close();
+  closeOutputWindows();
   projectStore?.close();
   projectStore = nextStore;
+  publishBlackout(INITIAL_BLACKOUT);
   runtimeAuthority = nextAuthority;
+  secondaryRuntimeAuthority = null;
+  timelineProgress.clear();
   await restartTerminalServer();
-  await applyBarrageConfiguration(projectStore.getConfig().barrageConfig);
+  await applyBarrageConfiguration(projectStore.getConfig().barrageConfig, true);
   broadcastRuntimeSnapshot();
   return projectStore.getConfig();
 }
@@ -323,7 +517,7 @@ async function replaceProject(projectRoot: string): Promise<ReturnType<ProjectSt
 app.whenReady().then(async () => {
   const showArgument = process.argv.find((argument) => argument.startsWith("--show="))?.slice("--show=".length);
   const defaultProject = join(app.getPath("userData"), "shows", "未命名演出.showos");
-  projectStore = ProjectStore.open(showArgument || defaultProject, [createBlankProgram()]);
+  projectStore = ProjectStore.open(showArgument || defaultProject, [createBlankProgram()], { defaultBlockedWords: loadDefaultBlockedWords() });
   runtimeAuthority = new RuntimeAuthority(projectStore);
   terminalServer = createTerminalServer();
   barrageServer = new BarrageServer(projectStore.getConfig().barrageConfig, broadcastBarrageSnapshot, (event) => projectStore.appendBarrageControlEvent(event), () => runtimeAuthority.getSnapshot().runtimeId);
@@ -356,19 +550,8 @@ app.whenReady().then(async () => {
     console.error(`ShowOS relay configuration ignored: ${message}`);
   }
   ipcMain.handle(DESKTOP_CHANNELS.getProjectConfig, () => projectStore.getConfig());
-  ipcMain.handle(DESKTOP_CHANNELS.openProject, async () => {
-    const options: Electron.OpenDialogOptions = {
-      properties: ["openDirectory"],
-      title: "打开 ShowOS 工程目录（请选择 .showos 文件夹）",
-      buttonLabel: "打开 Show",
-      defaultPath: dirname(projectStore.root)
-    };
-    const result = editorWindow
-      ? await dialog.showOpenDialog(editorWindow, options)
-      : await dialog.showOpenDialog(options);
-    const projectRoot = result.canceled ? undefined : result.filePaths[0];
-    return projectRoot ? replaceProject(projectRoot) : null;
-  });
+  ipcMain.handle(DESKTOP_CHANNELS.openProject, () => selectAndReplaceProject("existing"));
+  ipcMain.handle(DESKTOP_CHANNELS.createProject, () => selectAndReplaceProject("create"));
   ipcMain.handle(DESKTOP_CHANNELS.saveProjectPrograms, (_event, programs) => {
     const config = projectStore.savePrograms(programs);
     terminalServer.broadcast();
@@ -389,6 +572,25 @@ app.whenReady().then(async () => {
     await applyBarrageConfiguration(saved.barrageConfig);
     return saved;
   });
+  ipcMain.handle(DESKTOP_CHANNELS.saveCoverImage, (_event, path: string) => {
+    if (typeof path !== "string") throw new Error("无效的封面资源。");
+    const saved = projectStore.saveCoverImage(path);
+    broadcastSecondaryStageConfig(saved.secondaryStageConfig);
+    terminalServer.broadcast();
+    return saved;
+  });
+  ipcMain.handle(DESKTOP_CHANNELS.saveSecondaryStageConfig, (_event, config: SecondaryStageConfig) => {
+    const wasUnlocked = projectStore.getConfig().secondaryStageConfig.unlocked;
+    const saved = projectStore.saveSecondaryStageConfig(config);
+    const { unlocked } = saved.secondaryStageConfig;
+    if (wasUnlocked && !unlocked) {
+      const secondary = getSecondaryRuntimeAuthority(wasUnlocked);
+      if (secondary?.getSnapshot().state.programStatus === "PLAYING") secondary.dispatch({ type: "PAUSE_PROGRAM" }, readTimelineProgress("secondary", false)?.positionMs);
+    }
+    broadcastSecondaryStageConfig(saved.secondaryStageConfig);
+    if (unlocked !== wasUnlocked) broadcastSecondaryRuntimeSnapshot(unlocked);
+    return saved;
+  });
   ipcMain.handle(DESKTOP_CHANNELS.saveTerminalAccessConfig, async (_event, config: TerminalAccessConfig) => {
     const saved = projectStore.saveTerminalAccessConfig(config);
     await restartTerminalServer();
@@ -396,8 +598,8 @@ app.whenReady().then(async () => {
   });
   ipcMain.handle(DESKTOP_CHANNELS.getResourceUrl, (_event, relativePath: string) => {
     try {
-      const path = projectStore.resolveResource(relativePath);
-      return existsSync(path) ? pathToFileURL(path).toString() : null;
+      projectStore.assertStageResource(relativePath);
+      return pathToFileURL(projectStore.resolveResource(relativePath)).toString();
     } catch {
       return null;
     }
@@ -426,19 +628,57 @@ app.whenReady().then(async () => {
     clipboard.writeText(text);
   });
   ipcMain.handle(DESKTOP_CHANNELS.getRuntimeSnapshot, () => runtimeAuthority.getSnapshot());
-  ipcMain.handle(DESKTOP_CHANNELS.syncRuntimeConfiguration, () => syncRuntimeConfiguration());
+  ipcMain.handle(DESKTOP_CHANNELS.getBlackout, () => blackout);
+  ipcMain.handle(DESKTOP_CHANNELS.setBlackout, (_event, active: boolean) => {
+    if (typeof active !== "boolean") throw new Error("无效的黑屏操作。");
+    return setBlackout(active);
+  });
+  ipcMain.handle(DESKTOP_CHANNELS.getSecondaryRuntimeSnapshot, () => getSecondaryRuntimeAuthority()?.getSnapshot() ?? null);
+  ipcMain.handle(DESKTOP_CHANNELS.syncRuntimeConfiguration, (_event, target?: StageTarget) => syncRuntimeConfiguration(target));
   ipcMain.handle(DESKTOP_CHANNELS.getBarrageInfo, () => barrageServer.getInfo());
   ipcMain.handle(DESKTOP_CHANNELS.getBarrageSnapshot, () => barrageServer.getSnapshot());
-  ipcMain.handle(DESKTOP_CHANNELS.dispatchBarrageCommand, (_event, command) => barrageServer.dispatch(command));
+  ipcMain.handle(DESKTOP_CHANNELS.dispatchBarrageCommand, (_event, command) => {
+    if (blackout.active && command.type === "SHOW") throw new Error("请先解除保险黑屏。");
+    return barrageServer.dispatch(command);
+  });
   ipcMain.handle(DESKTOP_CHANNELS.getRelayInfo, () => relayInfo);
   ipcMain.handle(DESKTOP_CHANNELS.openRuntimeWindow, () => openRuntimeWindow());
+  ipcMain.handle(DESKTOP_CHANNELS.openSecondaryEditor, () => openSecondaryEditor());
   ipcMain.handle(DESKTOP_CHANNELS.openOutputWindow, (_event, target: "main" | "secondary") => {
     if (target !== "main" && target !== "secondary") throw new Error("未知输出端");
+    if (target === "secondary" && (!runtimeWindow || runtimeWindow.isDestroyed())) autoSyncRuntime(target);
     openOutputWindow(target);
   });
-  ipcMain.handle(DESKTOP_CHANNELS.dispatchRuntimeCommand, (_event, command: RuntimeCommand) => {
-    const result = runtimeAuthority.dispatch(command);
-    broadcastRuntimeSnapshot();
+  ipcMain.handle(DESKTOP_CHANNELS.getTimelineProgress, (event, target: StageTarget) => {
+    if (target !== "main" && target !== "secondary") return null;
+    const output = target === "main" ? mainOutputWindow : secondaryOutputWindow;
+    return readTimelineProgress(target, event.sender !== output?.webContents);
+  });
+  ipcMain.on(DESKTOP_CHANNELS.reportTimelineProgress, (event, target: StageTarget, report: TimelineProgressReport) => {
+    if (target !== "main" && target !== "secondary") return;
+    const output = target === "main" ? mainOutputWindow : secondaryOutputWindow;
+    if (!output || event.sender !== output.webContents) return;
+    const authority = target === "main" ? runtimeAuthority : secondaryRuntimeAuthority;
+    if (!authority) return;
+    const snapshot = authority.getSnapshot();
+    if (!report || snapshot.state.programStatus !== "PLAYING" || !matchesTimelineProgress(report, snapshot)) return;
+    const timeline = getCurrentProgram(snapshot).timeline;
+    if (!timeline || !Number.isSafeInteger(report.positionMs) || report.positionMs < 0 || report.positionMs > timelineEnd(timeline)) return;
+    if (!(report.status === "PLAYING" || report.status === "WAITING" || report.status === "MISSING" || report.status === "FINISHED")) return;
+    timelineProgress.set(target, report);
+    publishTimelineProgress(target, report);
+  });
+  ipcMain.handle(DESKTOP_CHANNELS.dispatchRuntimeCommand, (_event, command: RuntimeCommand, target: StageTarget = "main") => {
+    if (command.type === "CONTROL_SECONDARY_STAGE") throw new Error("请在独立副屏节目单中控制输出。");
+    const startsPlayback = command.type === "START_PROGRAM" || command.type === "RESUME_PROGRAM";
+    if (blackout.active && startsPlayback) throw new Error("请先解除保险黑屏。");
+    const result = dispatchStageCommand(target, command);
+    if (target === "main") broadcastRuntimeSnapshot();
+    else broadcastSecondaryRuntimeSnapshot();
+    if (startsPlayback && (blackout.outputs.main || blackout.outputs.secondary)) {
+      const next = restoreBlackoutOutput(blackout, target, !projectStore.getConfig().secondaryStageConfig.unlocked);
+      if (next !== blackout) publishBlackout(next);
+    }
     return result;
   });
 

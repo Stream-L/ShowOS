@@ -2,6 +2,7 @@ node_modules/
 dist/
 out/
 coverage/
+dist-web/
 .cache/
 .vite/
 .corepack/
@@ -14,5 +15,7 @@ outputs/
 Thumbs.db
 
 # Local Show projects and imported media must not enter source control.
+*.show/
+*.show.zip
 *.showos/
 *.showos.zip
