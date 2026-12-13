@@ -1,12 +1,11 @@
 import {
   createRuntimeSnapshot,
-  DEFAULT_PROGRAM_ESTIMATE_MS,
+  createProgramDraft,
   DEFAULT_BARRAGE_CONFIG,
   transitionRuntime,
   type BarrageCommand,
   type BarrageSnapshot,
   type RuntimeCommand,
-  type RuntimeProgram,
   type RuntimeSnapshot
 } from "@showos/domain";
 import type { InstructionRecord, ProjectConfig, RoleRecord } from "@showos/project-store";
@@ -14,30 +13,20 @@ import type { TerminalServerInfo } from "../../main/terminal-server";
 import type { RelayConnectionInfo } from "../../main/relay-client";
 import type { ResourceRecord } from "@showos/project-store";
 
-const browserProgram: RuntimeProgram = {
-  id: "browser-program",
-  name: "未命名节目",
-  category: "未分类",
-  runMode: "MANUAL",
-  expectedDurationMs: DEFAULT_PROGRAM_ESTIMATE_MS,
-  startPolicy: "MANUAL",
-  preStartBehavior: "BLACK",
-  postEndBehavior: "BLACK",
-  mainStageLabel: "",
-  secondaryStageLabel: "",
-  secondaryStageKind: "TEXT"
-};
+const browserProgram = createProgramDraft("browser-program");
 let browserSnapshot = createRuntimeSnapshot({ projectId: "browser", showName: "未命名演出", configurationRevision: 1, programs: [browserProgram] });
 let browserProject: ProjectConfig = {
   manifest: { format: "showos-project", formatVersion: 1, projectId: "browser-demo", name: browserSnapshot.showName, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() },
   projectPath: "浏览器检查模式",
   description: "",
+  coverImagePath: "",
   configurationRevision: browserSnapshot.configurationRevision,
   programs: browserSnapshot.programs,
   roles: [],
   instructions: [],
-  barrageConfig: DEFAULT_BARRAGE_CONFIG
-  ,terminalAccessConfig: { mode: "RANDOM", fixedJoinCode: null }
+  barrageConfig: DEFAULT_BARRAGE_CONFIG,
+  terminalAccessConfig: { mode: "RANDOM", fixedJoinCode: null },
+  secondaryStageConfig: { unlocked: false, programs: [createProgramDraft("secondary-default", "未命名副屏节目")], configurationRevision: 1 }
 };
 const browserListeners = new Set<(snapshot: RuntimeSnapshot) => void>();
 const browserBarrageListeners = new Set<(snapshot: BarrageSnapshot) => void>();
@@ -55,6 +44,10 @@ export async function getProjectConfig(): Promise<ProjectConfig> {
 
 export async function openProject(): Promise<ProjectConfig | null> {
   return window.showOS?.openProject() ?? null;
+}
+
+export async function createProject(): Promise<ProjectConfig | null> {
+  return window.showOS?.createProject() ?? null;
 }
 
 export async function saveProjectPrograms(programs: readonly RuntimeSnapshot["programs"][number][]): Promise<ProjectConfig> {

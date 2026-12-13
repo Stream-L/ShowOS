@@ -17,7 +17,7 @@ Status: baseline model, 2026-08-06
 ## Project Layout
 
 ```text
-Example.showos/
+Example.show/
 |-- manifest.json
 |-- show.db
 |-- resources/
@@ -50,6 +50,8 @@ foreign keys. A project is cleanly checkpointed before backup or migration.
 ## Configuration Entities
 
 ### Show
+
+New Shows use the `.show` directory suffix. The editor also opens existing `.showos` directories.
 
 | Field | Meaning |
 | --- | --- |
@@ -100,10 +102,12 @@ audio composition, and sandboxed local HTML widgets. `SECONDARY_STAGE` remains
 audience-visible and is not a staff instruction or teleprompter target. An
 assignment references a Resource or inline structured content and stores
 target-specific presentation options as versioned JSON. Stage assignments also
-store `pre_start_behavior` (`BLACK`, `HOLD_PREVIOUS`, or `POSTER`) and
-`post_end_behavior` (`BLACK`, `HOLD_LAST_FRAME`, or `KEEP_CONTENT`). Main-stage
-defaults are `BLACK` for both. Secondary-stage behavior is configured
-independently so it can show an announcement while the main stage stays black.
+store `preStartBehavior` and `postEndBehavior`. Both default to `BLACK` and
+can explicitly show an `IMAGE` (`preStartImagePath` or `postEndImagePath`)
+or the Show-wide `SHOW_COVER` (`coverImagePath`). Paths are relative to
+the Show's resources directory. Linked secondary output follows explicit image
+choices. Independent secondary output uses its own program settings. The
+Show cover path and the program choices are captured in the Runtime snapshot.
 
 An `HTML_WIDGET` is a project-local directory containing `widget.json`, an
 entry HTML file, and local assets. Its manifest declares a schema version,
@@ -126,10 +130,12 @@ is Program-level only; it is not a cue timeline.
 ### Barrage Configuration and Control Event
 
 Each Show stores one `barrageConfig` JSON value in `project_meta`. It contains
-the audience output target (`MAIN`, `SECONDARY`, or `BOTH`), maximum message
-length, blocked words, sender cooldown, anonymous-sender policy, and live
-rendering parameters (font size, opacity, and travel speed). The local audience
-service never writes directly to project files.
+the local-service switch, Bilibili source switch and room ID, NapCat source
+switch and QQ group ID, audience output target (`MAIN`, `SECONDARY`, or `BOTH`),
+maximum message length, blocked-word switch and dictionary, sender cooldown,
+anonymous-sender policy, and live rendering parameters (font size, opacity, and
+travel speed). The desktop keeps provider credentials and relay tokens outside
+the Show project.
 
 Show-specific barrage control actions are append-only records in
 `barrage_control_events`. Each record stores the Runtime identity, barrage
@@ -190,8 +196,10 @@ Initial event types are `RUNTIME_STARTED`, `PROGRAM_PREPARED`, `PROGRAM_STARTED`
 ## Migration Policy
 
 Both manifest format and database schema have independent integer versions. The
-current database schema is version 6; version 5 added `barrageConfig` and version
-6 added `barrage_control_events`.
+current database schema is version 16. Version 5 added `barrageConfig`, version 6
+added `barrage_control_events`, version 7 added `terminalAccessConfig`, and
+version 8 added Bilibili settings. Version 9 defaults the NapCat source to off
+and the blocked-word switch to on. Version 10 seeds empty dictionaries from the application default once and preserves existing custom dictionaries. The stored value contains the imported words, allowing the Show to move between computers. Version 11 clamps configured program estimates to 1–9999 seconds and preserves historical Runtime snapshots. Version 12 adds optional pause-screen and media-position fields to live snapshots. Older Runtime snapshots use the default freeze behavior and zero media offset. Version 13 adds Show-level secondary-stage settings under `project_meta`. The default is linked to the Program. Version 14 introduces a separate program list and configuration revision in those settings. It migrates the saved secondary resource to the first program and carries over a different last-selected resource as a second program. Independent secondary Runtime snapshots and events use their own stream in the existing runtime tables. Version 15 stores the Show cover in `project_meta` and migrates legacy `POSTER` settings to a specified image. A legacy program's bound stage asset is reused if its path is an image. Historical snapshots are preserved. Version 16 supports an optional program timeline with one visual track and one audio track. Each clip stores an ID, project-relative path, start, source in-point, and duration. The final image may have open duration. Legacy single-resource programs keep their existing projection until timeline editing is enabled. Operator seeks and jumps are saved in the Runtime stream. High-frequency media observations are transient.
 Opening an older supported version first creates a backup, then applies ordered
 transactional migrations. Opening a newer unknown version is read-only and
 requires a newer ShowOS release; it must never be downgraded implicitly.
