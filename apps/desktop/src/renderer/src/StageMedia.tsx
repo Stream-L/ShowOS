@@ -26,7 +26,7 @@ export function StageMedia({ src, kind, snapshot, useVideoPosition }: {
 
   useEffect(() => {
     if (element.current) sync(element.current);
-  }, [snapshot]);
+  }, [snapshot, playing]);
 
   const props = {
     ref: (media: HTMLMediaElement | null): void => { element.current = media; },
