@@ -9,6 +9,7 @@
   },
   "scripts": {
     "build": "corepack pnpm -r --if-present build",
+    "package:portable:win": "corepack pnpm build && node scripts/package-portable.mjs",
     "dev:desktop": "corepack pnpm --filter @showos/desktop dev",
     "dev:web": "corepack pnpm --filter @showos/desktop dev:web",
     "start:relay": "corepack pnpm --filter @showos/relay start",
