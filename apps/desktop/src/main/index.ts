@@ -1,6 +1,7 @@
+import type { ProjectManifest } from "@showos/project-store";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join, resolve } from "node:path";
-import { existsSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, screen, shell } from "electron";
 import { DEFAULT_PROGRAM_ESTIMATE_MS, type RuntimeCommand, type RuntimeProgram } from "@showos/domain";
@@ -317,12 +318,12 @@ function loadDefaultBlockedWords(): readonly string[] {
   }
 }
 
-async function selectProjectPath(mode: "create" | "existing"): Promise<string | undefined> {
-  if (mode === "create") {
+async function selectProjectPath(mode: "create" | "existing" | "copy"): Promise<string | undefined> {
+  if (mode !== "existing") {
     const options: Electron.SaveDialogOptions = {
-      title: "新建 .show 工程",
-      buttonLabel: "新建并切换",
-      defaultPath: join(dirname(projectStore.root), "新建演出.show"),
+      title: mode === "copy" ? "另存为 Show" : "新建 .show 工程",
+      buttonLabel: mode === "copy" ? "保存并打开副本" : "新建并切换",
+      defaultPath: join(dirname(projectStore.root), mode === "copy" ? projectStore.getConfig().manifest.name + " - 副本.show" : "新建演出.show"),
       filters: [{ name: "ShowOS 工程", extensions: ["show", "showos"] }]
     };
     const result = editorWindow ? await dialog.showSaveDialog(editorWindow, options) : await dialog.showSaveDialog(options);
@@ -356,7 +357,7 @@ async function confirmProjectChange(): Promise<boolean> {
   return result.response === 0;
 }
 
-async function selectAndReplaceProject(mode: "create" | "existing"): Promise<ReturnType<ProjectStore["getConfig"]> | null> {
+async function selectAndReplaceProject(mode: "create" | "existing" | "copy"): Promise<ReturnType<ProjectStore["getConfig"]> | null> {
   if (projectDialogActive) return null;
   projectDialogActive = true;
   try {
@@ -367,7 +368,8 @@ async function selectAndReplaceProject(mode: "create" | "existing"): Promise<Ret
     const sameProject = process.platform === "win32" ? path.toLowerCase() === active.toLowerCase() : path === active;
     if (mode === "existing" && sameProject) return projectStore.getConfig();
     if (!(await confirmProjectChange())) return null;
-    return await replaceProject(path, mode);
+    if (mode === "copy") projectStore.saveAs(path);
+    return await replaceProject(path, mode === "create" ? "create" : "existing");
   } finally {
     projectDialogActive = false;
   }
@@ -392,13 +394,74 @@ async function replaceProject(projectRoot: string, mode: "create" | "existing"):
   await restartTerminalServer();
   await applyBarrageConfiguration(projectStore.getConfig().barrageConfig, true);
   broadcastRuntimeSnapshot();
+  rememberProject(projectStore.root);
   return projectStore.getConfig();
+}
+
+function rememberProject(path: string): void {
+  try {
+    const directory = app.getPath("userData");
+    mkdirSync(directory, { recursive: true });
+    const target = join(directory, "last-show.json");
+    const temporary = target + "-" + process.pid;
+    writeFileSync(temporary, JSON.stringify(path), "utf8");
+    renameSync(temporary, target);
+  } catch {
+    console.warn("ShowOS 无法记录最近打开的工程。");
+  }
+}
+
+function copyDefaultShow(template: string, destination: string): void {
+  const parent = dirname(destination);
+  mkdirSync(parent, { recursive: true });
+  const staging = mkdtempSync(join(parent, ".default-show-"));
+  try {
+    const manifest = JSON.parse(readFileSync(join(template, "manifest.json"), "utf8")) as ProjectManifest;
+    const now = new Date().toISOString();
+    copyFileSync(join(template, "show.db"), join(staging, "show.db"));
+    writeFileSync(join(staging, "manifest.json"), JSON.stringify({
+      ...manifest, projectId: randomUUID(), createdAt: now, updatedAt: now
+    }, null, 2) + "\n", "utf8");
+    try {
+      renameSync(staging, destination);
+    } catch (error) {
+      // Another launcher may already have published the local copy.
+      if (!existsSync(destination)) throw error;
+    }
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
+  }
+}
+
+function openStartupProject(explicit: string | undefined): ProjectStore {
+  const defaults = { defaultBlockedWords: loadDefaultBlockedWords() };
+  if (explicit) return ProjectStore.open(explicit, [createBlankProgram()], defaults);
+  try {
+    const path: unknown = JSON.parse(readFileSync(join(app.getPath("userData"), "last-show.json"), "utf8"));
+    if (typeof path === "string") return ProjectStore.open(path, [createBlankProgram()], { ...defaults, mode: "existing" });
+  } catch {
+    // A moved or unavailable Show falls back to the local default.
+  }
+  const root = app.isPackaged ? dirname(process.execPath) : process.env.SHOWOS_SOURCE_ROOT || resolve(app.getAppPath(), "..", "..");
+  const legacy = join(root, "shows", "未命名演出.show");
+  const local = join(app.getPath("userData"), "shows", "默认演出.show");
+  const template = join(root, "shows", "默认演出.show");
+  const hasProjectFiles = (path: string): boolean => existsSync(join(path, "manifest.json")) && existsSync(join(path, "show.db"));
+  try {
+    if (!existsSync(local) && !hasProjectFiles(legacy) && hasProjectFiles(template)) {
+      copyDefaultShow(template, local);
+    }
+    if (existsSync(local)) return ProjectStore.open(local, [createBlankProgram()], { ...defaults, mode: "existing" });
+  } catch (error) {
+    console.warn("ShowOS 无法打开默认工程副本。", error);
+  }
+  return ProjectStore.open(legacy, [createBlankProgram()], defaults);
 }
 
 app.whenReady().then(async () => {
   const showArgument = process.argv.find((argument) => argument.startsWith("--show="))?.slice("--show=".length);
-  const defaultProject = join(app.getPath("userData"), "shows", "未命名演出.showos");
-  projectStore = ProjectStore.open(showArgument || defaultProject, [createBlankProgram()], { defaultBlockedWords: loadDefaultBlockedWords() });
+  projectStore = openStartupProject(showArgument);
+  rememberProject(projectStore.root);
   runtimeAuthority = new RuntimeAuthority(projectStore);
   terminalServer = createTerminalServer();
   barrageServer = new BarrageServer(projectStore.getConfig().barrageConfig, broadcastBarrageSnapshot, (event) => projectStore.appendBarrageControlEvent(event), () => runtimeAuthority.getSnapshot().runtimeId);
@@ -433,6 +496,8 @@ app.whenReady().then(async () => {
   ipcMain.handle(DESKTOP_CHANNELS.getProjectConfig, () => projectStore.getConfig());
   ipcMain.handle(DESKTOP_CHANNELS.openProject, () => selectAndReplaceProject("existing"));
   ipcMain.handle(DESKTOP_CHANNELS.createProject, () => selectAndReplaceProject("create"));
+  ipcMain.handle(DESKTOP_CHANNELS.saveProject, () => projectStore.save());
+  ipcMain.handle(DESKTOP_CHANNELS.saveProjectAs, () => selectAndReplaceProject("copy"));
   ipcMain.handle(DESKTOP_CHANNELS.saveProjectPrograms, (_event, programs) => {
     const config = projectStore.savePrograms(programs);
     terminalServer.broadcast();

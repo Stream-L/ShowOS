@@ -50,6 +50,14 @@ export async function createProject(): Promise<ProjectConfig | null> {
   return window.showOS?.createProject() ?? null;
 }
 
+export async function saveProject(): Promise<ProjectConfig> {
+  return window.showOS?.saveProject() ?? browserProject;
+}
+
+export async function saveProjectAs(): Promise<ProjectConfig | null> {
+  return window.showOS?.saveProjectAs() ?? null;
+}
+
 export async function saveProjectPrograms(programs: readonly RuntimeSnapshot["programs"][number][]): Promise<ProjectConfig> {
   if (window.showOS) return window.showOS.saveProjectPrograms(programs);
   browserProject = { ...browserProject, configurationRevision: browserProject.configurationRevision + 1, programs: [...programs], manifest: { ...browserProject.manifest, updatedAt: new Date().toISOString() } };
