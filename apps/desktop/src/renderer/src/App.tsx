@@ -31,10 +31,15 @@ import {
 } from "lucide-react";
 import {
   DEFAULT_PROGRAM_ESTIMATE_MS,
+  MAX_PROGRAM_DURATION_MS,
+  MIN_PROGRAM_DURATION_MS,
+  normalizeProgramDurationMs,
   getCurrentProgram,
   getNextProgram,
   getProgramEstimatedDurationMs,
   getRuntimeElapsedMs,
+  isProgramVideo,
+  type PauseScreen,
   type BarrageSnapshot,
   type RuntimeCommand,
   type RuntimeProgram,
@@ -42,8 +47,11 @@ import {
 } from "@showos/domain";
 import type { InstructionRecord, ProjectConfig, ResourceRecord, RoleRecord } from "@showos/project-store";
 import logoUrl from "../../../resources/showos-mark.svg";
+import { StageMedia } from "./StageMedia";
+import { VideoProgress } from "./VideoProgress";
 import {
   copyText,
+  createProject,
   dispatchRuntimeCommand,
   dispatchBarrageCommand,
   getProjectConfig,
@@ -83,7 +91,6 @@ const NAV_ITEMS: readonly { id: EditorView; label: string; icon: typeof Archive 
 ];
 
 type ResourceTarget = "main" | "secondary";
-
 function Brand(): React.JSX.Element {
   return (
     <div className="brand">
@@ -120,7 +127,7 @@ async function synchronizeMediaDrivenDurations(config: ProjectConfig, resources:
     if (!resource) return program;
     let duration: number;
     try {
-      duration = await readMediaDurationMs(resource.relativePath, resource.kind);
+      duration = normalizeProgramDurationMs(await readMediaDurationMs(resource.relativePath, resource.kind))!;
     } catch {
       return program;
     }
@@ -132,11 +139,11 @@ async function synchronizeMediaDrivenDurations(config: ProjectConfig, resources:
 }
 
 function outputBehaviorLabel(value: RuntimeProgram["preStartBehavior"]): string {
-  return { BLACK: "主屏黑场", HOLD_PREVIOUS: "保持上一画面", POSTER: "显示节目封面" }[value];
+  return { BLACK: "主屏黑场", HOLD_PREVIOUS: "保持上一画面", POSTER: "显示节目封面", IMAGE: "显示指定图片", SHOW_COVER: "使用屏幕默认图片" }[value];
 }
 
 function endBehaviorLabel(value: RuntimeProgram["postEndBehavior"]): string {
-  return { BLACK: "主屏黑场", HOLD_LAST_FRAME: "定格最后一帧", KEEP_CONTENT: "保持节目画面" }[value];
+  return { BLACK: "主屏黑场", HOLD_LAST_FRAME: "定格最后一帧", KEEP_CONTENT: "保持节目画面", IMAGE: "显示指定图片", SHOW_COVER: "使用屏幕默认图片" }[value];
 }
 
 export function App(): React.JSX.Element {
@@ -159,6 +166,7 @@ function EditorApp(): React.JSX.Element {
   const [terminalInfo, setTerminalInfo] = useState<Awaited<ReturnType<typeof getTerminalInfo>>>(null);
   const [barrageInfo, setBarrageInfo] = useState<Awaited<ReturnType<typeof getBarrageInfo>>>(null);
   const [relayInfo, setRelayInfo] = useState<Awaited<ReturnType<typeof getRelayInfo>> | null>(null);
+  const [projectChanging, setProjectChanging] = useState(false);
   const [scanMessage, setScanMessage] = useState("正在扫描工程资源…");
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [error, setError] = useState<string | null>(null);
@@ -178,7 +186,8 @@ function EditorApp(): React.JSX.Element {
       setRelayInfo(loadedRelayInfo);
       setScanMessage(`已识别 ${loadedResources.length} 个项目内资源`);
     }).catch(showError);
-    return subscribeRelay(setRelayInfo);
+    const unsubscribeRelay = subscribeRelay(setRelayInfo);
+    return () => { unsubscribeRelay(); };
   }, []);
 
   function applyConfig(next: ProjectConfig): void {
@@ -192,6 +201,7 @@ function EditorApp(): React.JSX.Element {
   }
 
   function queueSave(optimistic: ProjectConfig, operation: () => Promise<ProjectConfig>): void {
+    if (projectChanging) return;
     const version = ++mutationVersion.current;
     setConfig(optimistic);
     setSaveState("saving");
@@ -212,7 +222,11 @@ function EditorApp(): React.JSX.Element {
 
   function commitBarrageConfig(next: ProjectConfig["barrageConfig"]): void {
     if (!config) return;
-    queueSave({ ...config, barrageConfig: next }, () => saveBarrageConfig(next));
+    queueSave({ ...config, barrageConfig: next }, async () => {
+      const saved = await saveBarrageConfig(next);
+      setBarrageInfo(await getBarrageInfo());
+      return saved;
+    });
   }
 
   async function updateProgram(patch: Partial<RuntimeProgram>): Promise<void> {
@@ -222,7 +236,7 @@ function EditorApp(): React.JSX.Element {
       const media = resources.find((resource) => resource.relativePath === selectedProgram.mainStageLabel && (resource.kind === "VIDEO" || resource.kind === "AUDIO"));
       if (media) {
         try {
-          resolvedPatch = { ...patch, expectedDurationMs: await readMediaDurationMs(media.relativePath, media.kind) };
+          resolvedPatch = { ...patch, expectedDurationMs: normalizeProgramDurationMs(await readMediaDurationMs(media.relativePath, media.kind)) };
         } catch (caught) {
           showError(caught);
           return;
@@ -241,7 +255,7 @@ function EditorApp(): React.JSX.Element {
         return;
       }
       try {
-        patch = { ...patch, expectedDurationMs: await readMediaDurationMs(resource.relativePath, resource.kind) };
+        patch = { ...patch, expectedDurationMs: normalizeProgramDurationMs(await readMediaDurationMs(resource.relativePath, resource.kind)) };
       } catch (caught) {
         showError(caught);
         return;
@@ -337,21 +351,34 @@ function EditorApp(): React.JSX.Element {
     }
   }
 
-  async function handleOpenProject(): Promise<void> {
+  async function handleProjectChange(change: typeof openProject): Promise<void> {
+    if (projectChanging) return;
+    setProjectChanging(true);
     try {
       await saveQueue.current;
-      const opened = await openProject();
+      const opened = await change();
       if (!opened) return;
       setRoleDraft(null);
       setInstructionDraft(null);
-      const openedResources = await scanResources();
+      setResourceTarget(null);
+      setResources([]);
+      setScanMessage("正在扫描工程资源…");
+      setError(null);
+      setSaveState("idle");
+      applyConfig(opened);
+      setView("overview");
+      const [openedResources, nextTerminal, nextBarrage] = await Promise.all([
+        scanResources(), getTerminalInfo(), getBarrageInfo()
+      ]);
       setResources(openedResources);
       applyConfig(await synchronizeMediaDrivenDurations(opened, openedResources));
-      setTerminalInfo(await getTerminalInfo());
+      setTerminalInfo(nextTerminal);
+      setBarrageInfo(nextBarrage);
       setScanMessage(`已识别 ${openedResources.length} 个项目内资源`);
-      setView("overview");
     } catch (caught) {
       showError(caught);
+    } finally {
+      setProjectChanging(false);
     }
   }
 
@@ -408,7 +435,7 @@ function EditorApp(): React.JSX.Element {
           <div className="show-identity"><strong>{config.manifest.name}</strong><span>{config.projectPath}</span></div>
           <div className="system-health"><span><i />{resources.length} 个资源</span><span><i />{roles.length} 个岗位</span><span>{saveState === "saving" ? "正在保存" : saveState === "error" ? "保存失败" : `Rev. ${config.configurationRevision}`}</span><button className="button ghost" onClick={() => setView("terminal")}><Smartphone size={16} />岗位终端</button></div>
         </header>
-        <aside className="editor-sidebar">
+        <aside className="editor-sidebar" inert={projectChanging}>
           <nav>
             <span className="nav-section">筹备</span>
             {NAV_ITEMS.map(({ id, label, icon: Icon }) => (
@@ -424,7 +451,7 @@ function EditorApp(): React.JSX.Element {
           {view === "programs" && (
             <ProgramsView programs={programs} selectedProgram={selectedProgram} instructions={instructions} roles={roles} resources={resources} onSelect={setSelectedProgramId} onUpdate={updateProgram} onAdd={addProgram} onDelete={deleteProgram} onMove={moveProgram} onResource={setResourceTarget} onInstruction={setInstructionDraft} />
           )}
-          {view === "overview" && <OverviewView config={config} resources={resources} onOpen={() => void handleOpenProject()} />}
+          {view === "overview" && <OverviewView config={config} resources={resources} changingProject={projectChanging} onCreate={() => void handleProjectChange(createProject)} onOpen={() => void handleProjectChange(openProject)} />}
           {view === "resources" && <ResourcesView config={config} resources={resources} message={scanMessage} onScan={() => void refreshResources()} onImport={() => void handleImport()} onOpenDirectory={() => void handleOpenResourcesDirectory()} />}
           {view === "roles" && <RolesView roles={roles} instructions={instructions} accessConfig={config.terminalAccessConfig} terminalInfo={terminalInfo} onAccessConfig={commitTerminalAccessConfig} onNew={() => setRoleDraft(createRoleDraft())} onSelect={setRoleDraft} />}
           {view === "barrage" && <BarrageSettingsViewV2 config={config} resources={resources} info={barrageInfo} relayInfo={relayInfo} onUpdate={commitBarrageConfig} />}
@@ -526,7 +553,7 @@ function ProgramsView({ programs, selectedProgram, instructions, roles, resource
             <label>节目名称<input value={selectedProgram.name} onChange={(event) => onUpdate({ name: event.target.value })} /></label>
             <label>节目分类<input value={selectedProgram.category} onChange={(event) => onUpdate({ category: event.target.value })} /></label>
             <label>运行方式<select value={selectedProgram.runMode} onChange={(event) => void onUpdate({ runMode: event.target.value as RuntimeProgram["runMode"] })}><option value="MANUAL">现场控制</option><option value="MEDIA_DRIVEN">媒体驱动</option></select></label>
-            <label>{selectedProgram.runMode === "MEDIA_DRIVEN" ? "主媒体时长（秒）" : "预计时长（秒）"}<input type="number" min="0" step="1" disabled={selectedProgram.runMode === "MEDIA_DRIVEN"} value={selectedProgram.expectedDurationMs === null ? "" : Math.round(selectedProgram.expectedDurationMs / 1000)} placeholder={selectedProgram.runMode === "MEDIA_DRIVEN" ? "绑定主媒体后同步" : "开放"} onChange={(event) => void onUpdate({ expectedDurationMs: event.target.value === "" ? null : Math.max(0, Number(event.target.value) * 1000) })} /></label>
+            <label>{selectedProgram.runMode === "MEDIA_DRIVEN" ? "主媒体时长（秒）" : "预计时长（秒）"}<input type="number" min={MIN_PROGRAM_DURATION_MS / 1000} max={MAX_PROGRAM_DURATION_MS / 1000} step="1" disabled={selectedProgram.runMode === "MEDIA_DRIVEN"} value={selectedProgram.expectedDurationMs === null ? "" : Math.round(selectedProgram.expectedDurationMs / 1000)} placeholder={selectedProgram.runMode === "MEDIA_DRIVEN" ? "绑定主媒体后同步" : "开放"} onChange={(event) => void onUpdate({ expectedDurationMs: event.target.value === "" ? null : normalizeProgramDurationMs(Number(event.target.value) * 1000) })} /></label>
           </div>
           <EditorSection title="主屏输出" subtitle="独立舞台渲染端 · 准备时预载" action="更换资源" onAction={() => onResource("main")}>
             <ResourceRow kind={mainResource?.kind ?? "未配置"} name={mainResource?.displayName ?? "尚未绑定项目资源"} meta={mainResource?.relativePath ?? "从当前 Show 资源池选择"} status={mainResource ? "已绑定" : "待配置"} />
@@ -586,11 +613,36 @@ function buildPreflight(config: ProjectConfig, resources: readonly ResourceRecor
   ];
 }
 
-function OverviewView({ config, resources, onOpen }: { config: ProjectConfig; resources: readonly ResourceRecord[]; onOpen(): void }): React.JSX.Element {
+function OverviewView({ config, resources, changingProject, onCreate, onOpen }: {
+  config: ProjectConfig;
+  resources: readonly ResourceRecord[];
+  changingProject: boolean;
+  onCreate(): void;
+  onOpen(): void;
+}): React.JSX.Element {
   const checks = buildPreflight(config, resources);
   const pending = checks.filter((check) => !check[2]).length;
   const readiness = Math.round(((checks.length - pending) / checks.length) * 100);
-  return <><PageHeader eyebrow="工程概览" title={config.manifest.name} actions={<button className="button primary" onClick={onOpen}><FolderOpen size={16} />打开其他 Show</button>} /><div className="content-page"><div className="path-band"><FolderOpen size={17} /><span>当前工程</span><code>{config.projectPath}</code></div><div className="metric-strip"><div><span>节目</span><b>{config.programs.length}</b></div><div><span>资源</span><b>{resources.length}</b></div><div><span>岗位</span><b>{config.roles.length}</b></div><div><span>待处理</span><b className={pending ? "amber" : "good-text"}>{pending}</b></div></div><section className="plain-section"><h2>演出准备度</h2><div className="progress"><i style={{ width: `${readiness}%` }} /></div><p>{pending === 0 ? "当前工程已通过基础配置检查。" : `还有 ${pending} 类问题需要在进入正式 Runtime 前处理。`}</p></section></div></>;
+  return <>
+    <PageHeader eyebrow="工程概览" title={config.manifest.name} actions={<>
+      <button className="button secondary" disabled={changingProject} onClick={onOpen}><FolderOpen size={16} />切换 Show</button>
+      <button className="button primary" disabled={changingProject} onClick={onCreate}><FileInput size={16} />新建 .show</button>
+    </>} />
+    <div className="content-page">
+      <div className="path-band"><FolderOpen size={17} /><span>当前工程</span><code>{config.projectPath}</code></div>
+      <div className="metric-strip">
+        <div><span>节目</span><b>{config.programs.length}</b></div>
+        <div><span>资源</span><b>{resources.length}</b></div>
+        <div><span>岗位</span><b>{config.roles.length}</b></div>
+        <div><span>待处理</span><b className={pending ? "amber" : "good-text"}>{pending}</b></div>
+      </div>
+      <section className="plain-section">
+        <h2>演出准备度</h2>
+        <div className="progress"><i style={{ width: `${readiness}%` }} /></div>
+        <p>{pending === 0 ? "当前工程已通过基础配置检查。" : `还有 ${pending} 类问题需要在进入正式 Runtime 前处理。`}</p>
+      </section>
+    </div>
+  </>;
 }
 
 function ResourcesView({ config, resources, message, onScan, onImport, onOpenDirectory }: { config: ProjectConfig; resources: readonly ResourceRecord[]; message: string; onScan(): void; onImport(): void; onOpenDirectory(): void }): React.JSX.Element {
@@ -804,7 +856,7 @@ function RuntimeApp(): React.JSX.Element {
   const configurationPending = projectConfigurationRevision !== null && projectConfigurationRevision !== snapshot.configurationRevision;
   const applicableInstructions = getApplicableRuntimeInstructions(snapshot, projectConfig);
   const canLoadConfiguration = status === "READY" || status === "ENDED";
-  const isBlack = status === "READY" || status === "ENDED";
+  const isBlack = (status === "READY" && current.preStartBehavior === "BLACK") || (status === "ENDED" && current.postEndBehavior === "BLACK") || (status === "PAUSED" && snapshot.state.pauseScreen === "BLACK");
   const clockOffset = getRuntimeElapsedMs(snapshot, clockNow);
   const elapsedSeconds = Math.floor(clockOffset / 1000);
   const tenths = Math.floor((clockOffset % 1000) / 100);
@@ -834,7 +886,15 @@ function RuntimeApp(): React.JSX.Element {
         <time className="runtime-clock">{clockText}</time>
         <div className="runtime-progress"><i style={{ width: `${progress}%` }} /></div>
         <div className="runtime-time-summary"><span>{current.expectedDurationMs === null ? `估计时长 ${formatDuration(estimatedDurationMs)}` : `计划时长 ${formatDuration(estimatedDurationMs)}`}</span><strong className={overtimeMs > 0 ? "overtime" : ""}>{remainingLabel}</strong></div>
-        {barrage && <div className={`runtime-barrage-bar ${barrage.config.layerMode === "HTML" ? "html-mode" : ""}`}><div><span>{barrage.config.layerMode === "HTML" ? "HTML 弹幕图层" : "ShowOS 原生弹幕"}</span><strong className={barrage.displayEnabled ? "barrage-on" : ""}>{barrage.config.layerMode === "HTML" && !barrage.config.htmlLayerPath ? "未选择图层资源" : barrage.displayEnabled ? "显示中" : "隐藏"}</strong></div><button className="button runtime-secondary" disabled={barrage.config.layerMode === "HTML" && !barrage.config.htmlLayerPath} onClick={() => void barrageCommand({ type: barrage.displayEnabled ? "HIDE" : "SHOW" })}>{barrage.displayEnabled ? "隐藏弹幕" : "显示弹幕"}</button>{barrage.config.layerMode === "NATIVE" && <><button className="button runtime-secondary" onClick={() => void barrageCommand({ type: "CLEAR" })}>清屏</button><label>字号<input type="range" min="16" max="96" value={barrage.config.fontSizePx} onChange={(event) => void barrageCommand({ type: "UPDATE_VISUALS", fontSizePx: Number(event.target.value), opacity: barrage.config.opacity, speedSeconds: barrage.config.speedSeconds })} /></label><label>透明度<input type="range" min="10" max="100" value={Math.round(barrage.config.opacity * 100)} onChange={(event) => void barrageCommand({ type: "UPDATE_VISUALS", fontSizePx: barrage.config.fontSizePx, opacity: Number(event.target.value) / 100, speedSeconds: barrage.config.speedSeconds })} /></label></>}</div>}
+        <label className="runtime-pause-screen">暂停画面
+          <select value={snapshot.state.pauseScreen ?? "FREEZE"} onChange={(event) => void command({ type: "SET_PAUSE_SCREEN", mode: event.target.value as PauseScreen })}>
+            <option value="FREEZE">保持上一帧</option><option value="BLACK">黑屏</option>
+          </select>
+        </label>
+        {isProgramVideo(current.mainStageLabel) && <VideoProgress key={current.id + ":" + (snapshot.state.playbackEpoch ?? 0)}
+          path={current.mainStageLabel} snapshot={snapshot} now={clockNow}
+          onSeek={(positionMs) => void command({ type: "SEEK_PROGRAM_MEDIA", programId: current.id, positionMs })} />}
+        {barrage && <div className={`runtime-barrage-bar ${barrage.config.layerMode === "HTML" ? "html-mode" : ""}`}><div><span>{barrage.config.layerMode === "HTML" ? "HTML 弹幕图层" : `ShowOS 原生弹幕 · ${[barrage.config.internalServiceEnabled ? "内网" : "", barrage.config.bilibiliEnabled ? "B站" : "", barrage.config.napCatEnabled ? "QQ群" : ""].filter(Boolean).join(" + ") || "无来源"}`}</span><strong className={barrage.displayEnabled ? "barrage-on" : ""}>{barrage.config.layerMode === "HTML" && !barrage.config.htmlLayerPath ? "未选择图层资源" : barrage.displayEnabled ? "显示中" : "隐藏"}</strong></div><button className="button runtime-secondary" disabled={barrage.config.layerMode === "HTML" && !barrage.config.htmlLayerPath} onClick={() => void barrageCommand({ type: barrage.displayEnabled ? "HIDE" : "SHOW" })}>{barrage.displayEnabled ? "隐藏弹幕" : "显示弹幕"}</button>{barrage.config.layerMode === "NATIVE" && <><button className="button runtime-secondary" onClick={() => void barrageCommand({ type: "CLEAR" })}>清屏</button><label>字号<input type="range" min="16" max="96" value={barrage.config.fontSizePx} onChange={(event) => void barrageCommand({ type: "UPDATE_VISUALS", fontSizePx: Number(event.target.value), opacity: barrage.config.opacity, speedSeconds: barrage.config.speedSeconds })} /></label><label>透明度<input type="range" min="10" max="100" value={Math.round(barrage.config.opacity * 100)} onChange={(event) => void barrageCommand({ type: "UPDATE_VISUALS", fontSizePx: barrage.config.fontSizePx, opacity: Number(event.target.value) / 100, speedSeconds: barrage.config.speedSeconds })} /></label></>}</div>}
         {configurationPending && <div className="runtime-config-pending"><div><strong>工程有待载入更新</strong><span>当前 Runtime 配置 Rev. {snapshot.configurationRevision}，工程配置 Rev. {projectConfigurationRevision}。{canLoadConfiguration ? "可在当前安全状态载入。" : "当前节目结束后才能载入。"}</span></div><button className="button runtime-secondary" disabled={!canLoadConfiguration} onClick={() => void loadLatestConfiguration()}><RefreshCw size={15} />载入最新配置</button></div>}
         {error && <div className="runtime-error">{error}</div>}
         <div className="runtime-buttons">{status === "ENDED" ? <button className="control primary" onClick={() => void command({ type: "PREPARE_PROGRAM", programIndex: snapshot.state.currentProgramIndex })}><RotateCcw size={19} />重新准备本节目</button> : <button className="control primary" disabled={status !== "READY"} onClick={() => void command({ type: "START_PROGRAM" })}><Play size={19} />开始并出画面</button>}{status === "PAUSED" ? <button className="control" onClick={() => void command({ type: "RESUME_PROGRAM" })}><Play size={19} />继续</button> : <button className="control" disabled={status !== "PLAYING"} onClick={() => void command({ type: "PAUSE_PROGRAM" })}><Pause size={19} />暂停</button>}<button className="control" disabled={status !== "PLAYING" && status !== "PAUSED"} onClick={() => void command({ type: "END_PROGRAM" })}><CircleStop size={19} />手动结束</button></div>
@@ -855,7 +915,7 @@ function RuntimeApp(): React.JSX.Element {
 function OutputApp({ target }: { target: "main" | "secondary" }): React.JSX.Element {
   const [snapshot, setSnapshot] = useState<RuntimeSnapshot | null>(null);
   const [barrage, setBarrage] = useState<BarrageSnapshot | null>(null);
-  const [resourceUrl, setResourceUrl] = useState<string | null>(null);
+  const [source, setSource] = useState<{ label: string; url: string | null } | null>(null);
   const [barrageLayerUrl, setBarrageLayerUrl] = useState<string | null>(null);
   useEffect(() => {
     void getRuntimeSnapshot().then(setSnapshot);
@@ -865,29 +925,43 @@ function OutputApp({ target }: { target: "main" | "secondary" }): React.JSX.Elem
     void getBarrageSnapshot().then(setBarrage);
     return subscribeBarrage(setBarrage);
   }, []);
+
   const current = snapshot ? getCurrentProgram(snapshot) : null;
+  const label = current ? target === "main" ? current.mainStageLabel : current.secondaryStageLabel : "";
   useEffect(() => {
-    if (!current) return;
-    const label = target === "main" ? current.mainStageLabel : current.secondaryStageLabel;
-    setResourceUrl(null);
-    void getResourceUrl(label).then(setResourceUrl);
-  }, [current, target]);
+    let active = true;
+    if (label) void getResourceUrl(label).then((url) => {
+      if (active) setSource({ label, url });
+    }).catch(() => { if (active) setSource({ label, url: null }); });
+    return () => { active = false; };
+  }, [label]);
   useEffect(() => {
     const path = barrage?.config.layerMode === "HTML" ? barrage.config.htmlLayerPath : "";
     setBarrageLayerUrl(null);
     if (path) void getResourceUrl(path).then(setBarrageLayerUrl);
   }, [barrage?.config.htmlLayerPath, barrage?.config.layerMode]);
   if (!snapshot || !current) return <div className="output-surface output-loading">正在准备输出…</div>;
+
   const status = snapshot.state.programStatus;
-  const isBlack = target === "main" && (status === "READY" || status === "ENDED") && current.preStartBehavior === "BLACK";
-  const label = target === "main" ? current.mainStageLabel : current.secondaryStageLabel;
-  const isHtml = label.toLowerCase().endsWith(".html") || current.secondaryStageKind === "HTML_WIDGET";
-  const isVideo = /\.(mp4|webm|mov|m4v)$/i.test(label);
+  const isBlack = target === "main" && (
+    (status === "READY" && current.preStartBehavior === "BLACK") ||
+    (status === "PAUSED" && snapshot.state.pauseScreen === "BLACK") ||
+    (status === "ENDED" && current.postEndBehavior === "BLACK")
+  );
+  const resourceUrl = source?.label === label ? source.url : null;
+  const isHtml = /\.html?$/i.test(label) || (target === "secondary" && current.secondaryStageKind === "HTML_WIDGET");
+  const isVideo = isProgramVideo(label);
   const isImage = /\.(png|jpe?g|webp|gif)$/i.test(label);
   const isAudio = /\.(mp3|wav|m4a|aac|ogg)$/i.test(label);
+  const playbackKey = `${snapshot.runtimeId}:${current.id}:${snapshot.state.playbackEpoch ?? 0}`;
   return <main className={`output-surface ${isBlack ? "output-black" : ""}`} aria-label={target === "main" ? "主屏输出" : "舞台副屏输出"}>
-    {isBlack ? <span className="output-black-label">MAIN OUTPUT</span> : resourceUrl && isHtml ? <iframe title={`${target === "main" ? "主屏" : "舞台副屏"} HTML 小组件`} sandbox="allow-scripts" src={resourceUrl} /> : resourceUrl && isVideo ? <video src={resourceUrl} autoPlay={status === "PLAYING"} controls={false} muted={status !== "PLAYING"} /> : resourceUrl && isImage ? <img src={resourceUrl} alt="" /> : resourceUrl && isAudio ? <div className="output-fallback"><small>{target === "main" ? "MAIN STAGE" : "SECONDARY STAGE"}</small><h1>{current.name}</h1><audio src={resourceUrl} autoPlay={status === "PLAYING"} /></div> : <div className="output-fallback"><small>{target === "main" ? "MAIN STAGE" : "SECONDARY STAGE"}</small><h1>{current.name}</h1><p>{label ? "资源不可用或格式尚未支持" : "未配置输出资源"}</p></div>}
+    {resourceUrl && isHtml && <iframe key={playbackKey} title={`${target === "main" ? "主屏" : "舞台副屏"} HTML 小组件`} sandbox="allow-scripts" src={resourceUrl} />}
+    {resourceUrl && isVideo && <StageMedia key={playbackKey} src={resourceUrl} kind="VIDEO" snapshot={snapshot} useVideoPosition={target === "main"} />}
+    {resourceUrl && isImage && <img src={resourceUrl} alt="" />}
+    {resourceUrl && isAudio && <div className="output-fallback"><small>{target === "main" ? "MAIN STAGE" : "SECONDARY STAGE"}</small><h1>{current.name}</h1><StageMedia key={playbackKey} src={resourceUrl} kind="AUDIO" snapshot={snapshot} useVideoPosition={false} /></div>}
+    {!(resourceUrl && (isHtml || isVideo || isImage || isAudio)) && <div className="output-fallback"><small>{target === "main" ? "MAIN STAGE" : "SECONDARY STAGE"}</small><h1>{current.name}</h1><p>{label ? "资源不可用或格式尚未支持" : "未配置输出资源"}</p></div>}
     {barrage && <BarrageOverlay snapshot={barrage} target={target} htmlLayerUrl={barrageLayerUrl} />}
+    {isBlack && <div className="output-black-cover" aria-hidden="true" />}
   </main>;
 }
 
