@@ -1,8 +1,64 @@
 import { describe, expect, it } from "vitest";
-import { createDemoRuntime } from "./demo-runtime.js";
-import { DEFAULT_PROGRAM_ESTIMATE_MS, getProgramEstimatedDurationMs, getRuntimeElapsedMs, getRuntimeRemainingMs, InvalidRuntimeTransitionError, transitionRuntime } from "./runtime.js";
+import { createDemoRuntime, DEMO_PROGRAMS } from "./demo-runtime.js";
+import { createRuntimeSnapshot, DEFAULT_PROGRAM_ESTIMATE_MS, getProgramEstimatedDurationMs, getProgramPhaseImage, getRuntimeElapsedMs, getRuntimeMediaPositionMs, getRuntimeRemainingMs, InvalidRuntimeTransitionError, transitionRuntime } from "./runtime.js";
 
 const context = { now: "2026-08-06T12:00:00.000Z", eventId: "event-1" };
+
+it("uses the configured still only in the matching program phase", () => {
+  const program = {
+    ...DEMO_PROGRAMS[0]!,
+    preStartBehavior: "IMAGE",
+    preStartImagePath: "opening.png",
+    postEndBehavior: "SHOW_COVER"
+  } as const;
+  expect(getProgramPhaseImage(program, "READY", "cover.png")).toBe("opening.png");
+  expect(getProgramPhaseImage(program, "ENDED", "cover.png")).toBe("cover.png");
+  expect(getProgramPhaseImage(program, "ENDED")).toBe("");
+  expect(getProgramPhaseImage(program, "PLAYING", "cover.png")).toBeNull();
+  expect(getProgramPhaseImage(program, "PAUSED", "cover.png")).toBeNull();
+  expect(getProgramPhaseImage({ ...program, preStartBehavior: "POSTER" }, "READY")).toBeNull();
+});
+
+it("keeps the video seek offset independent from the program clock across pause and resume", () => {
+  const initial = createRuntimeSnapshot({ projectId: "video", showName: "Video", configurationRevision: 1,
+    programs: DEMO_PROGRAMS.slice(0, 1).map((program) => ({ ...program, mainStageLabel: "stage.webm" })) });
+  const started = transitionRuntime(initial, { type: "START_PROGRAM" }, { now: "2026-12-12T00:00:00Z" }).snapshot;
+  const paused = transitionRuntime(started, { type: "PAUSE_PROGRAM" }, { now: "2026-12-12T00:00:03Z" }).snapshot;
+  const black = transitionRuntime(paused, { type: "SET_PAUSE_SCREEN", mode: "BLACK" }, { now: "2026-12-12T00:00:04Z" }).snapshot;
+  const seek = transitionRuntime(black, { type: "SEEK_PROGRAM_MEDIA", programId: initial.programs[0]!.id, positionMs: 8000 }, { now: "2026-12-12T00:00:05Z" }).snapshot;
+  expect(seek.state).toMatchObject({ pauseScreen: "BLACK", programStatus: "PAUSED", elapsedMs: 3000 });
+  expect(getRuntimeMediaPositionMs(seek)).toBe(8000);
+  const resumed = transitionRuntime(seek, { type: "RESUME_PROGRAM" }, { now: "2026-12-12T00:00:06Z" }).snapshot;
+  expect(getRuntimeMediaPositionMs(resumed, Date.parse("2026-12-12T00:00:07Z"))).toBe(9000);
+});
+
+it("prepares a forced target at the beginning and waits for a manual start", () => {
+  const programs = DEMO_PROGRAMS.slice(0, 2).map((program) => ({ ...program, mainStageLabel: `${program.id}.webm` }));
+  const initial = createRuntimeSnapshot({ projectId: "jump", showName: "Jump", configurationRevision: 1, programs });
+  const [first, target] = programs;
+  const withSecondary = transitionRuntime(initial, { type: "CONTROL_SECONDARY_STAGE", action: "PLAY", resourcePath: "side.webm" }, context).snapshot;
+  const started = transitionRuntime(withSecondary, { type: "START_PROGRAM" }, context).snapshot;
+  const seek = transitionRuntime(started, { type: "SEEK_PROGRAM_MEDIA", programId: first!.id, positionMs: 8_000 }, context).snapshot;
+  const later = { now: "2026-08-06T12:00:05.000Z" };
+  const jump = transitionRuntime(seek, { type: "FORCE_JUMP", programId: target!.id }, context);
+  expect(jump.event).toMatchObject({ type: "PROGRAM_JUMPED", programId: target!.id, previousStatus: "PLAYING", nextStatus: "READY" });
+  expect(jump.snapshot.state).toMatchObject({
+    currentProgramIndex: 1,
+    programStatus: "READY",
+    elapsedMs: 0,
+    activeSince: null,
+    mediaOffsetMs: 0,
+    mediaSeekRevision: 0,
+    playbackEpoch: 1,
+    secondaryStage: withSecondary.state.secondaryStage
+  });
+  expect(getRuntimeMediaPositionMs(jump.snapshot, Date.parse(later.now))).toBe(0);
+
+  const played = transitionRuntime(jump.snapshot, { type: "START_PROGRAM" }, later).snapshot;
+  expect(played.state).toMatchObject({ programStatus: "PLAYING", activeSince: later.now });
+  expect(getRuntimeMediaPositionMs(played, Date.parse(later.now))).toBe(0);
+  expect(() => transitionRuntime(jump.snapshot, { type: "FORCE_JUMP", programId: "missing" }, context)).toThrow(RangeError);
+});
 
 describe("transitionRuntime", () => {
   it("starts only from READY and increments the revision once", () => {

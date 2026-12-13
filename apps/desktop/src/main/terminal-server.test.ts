@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createDemoRuntime, DEFAULT_BARRAGE_CONFIG, transitionRuntime, type RuntimeSnapshot } from "@showos/domain";
-import type { InstructionRecord, ProjectConfig, RoleRecord } from "@showos/project-store";
+import { DEFAULT_SECONDARY_STAGE_CONFIG, type InstructionRecord, type ProjectConfig, type RoleRecord } from "@showos/project-store";
 import { TerminalServer, type TerminalInstruction } from "./terminal-server.js";
 
 const role: RoleRecord = {
@@ -27,12 +27,14 @@ function projectConfig(snapshot: RuntimeSnapshot, roles: readonly RoleRecord[] =
     },
     projectPath: "C:\\test.showos",
     description: "",
+    coverImagePath: "",
     configurationRevision: snapshot.configurationRevision,
     programs: snapshot.programs,
     roles,
     instructions,
     barrageConfig: DEFAULT_BARRAGE_CONFIG,
-    terminalAccessConfig: { mode: "RANDOM", fixedJoinCode: null }
+    terminalAccessConfig: { mode: "RANDOM", fixedJoinCode: null },
+    secondaryStageConfig: DEFAULT_SECONDARY_STAGE_CONFIG
   };
 }
 

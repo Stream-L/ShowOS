@@ -1,5 +1,5 @@
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, screen, shell } from "electron";
@@ -11,6 +11,7 @@ import { BarrageServer } from "./barrage-server.js";
 import { readRelayClientConfig, RelayClient, type RelayConnectionInfo } from "./relay-client.js";
 import { RuntimeAuthority } from "./runtime-authority.js";
 import { TerminalServer, type TerminalServerInfo } from "./terminal-server.js";
+import { readBlockedWordFile } from "./blocked-word-file.js";
 
 const currentDirectory = dirname(fileURLToPath(import.meta.url));
 let projectStore: ProjectStore;
@@ -27,6 +28,7 @@ let secondaryOutputWindow: BrowserWindow | null = null;
 let isQuitting = false;
 let allowRuntimeClose = false;
 let runtimeClosePromptActive = false;
+let projectDialogActive = false;
 const terminalHost = process.argv.find((argument) => argument.startsWith("--terminal-host="))?.slice("--terminal-host=".length) || "127.0.0.1";
 
 function createTerminalServer(): TerminalServer {
@@ -198,6 +200,7 @@ async function confirmRuntimeClose(): Promise<void> {
       cancelId: 2,
       noLink: true
     });
+    if (window !== runtimeWindow || window.isDestroyed()) return;
     if (result.response === 1) {
       window.hide();
       editorWindow?.show();
@@ -276,18 +279,18 @@ function broadcastBarrageSnapshot(): void {
   }
 }
 
-async function applyBarrageConfiguration(config: ReturnType<ProjectStore["getConfig"]>["barrageConfig"]): Promise<void> {
-  barrageServer.updateConfig(config);
-  if (!config.internalServiceEnabled) {
+async function applyBarrageConfiguration(config: ReturnType<ProjectStore["getConfig"]>["barrageConfig"], switchingProject = false): Promise<void> {
+  if (switchingProject) barrageServer.resetForProject(config);
+  else barrageServer.updateConfig(config);
+  if (config.internalServiceEnabled && !barrageServer.getInfo()) {
+    try {
+      await barrageServer.listen(barrageHost);
+    } catch {
+      barrageServer.close();
+      await barrageServer.listen(barrageHost, 0);
+    }
+  } else if (!config.internalServiceEnabled) {
     barrageServer.close();
-    return;
-  }
-  if (barrageServer.getInfo()) return;
-  try {
-    await barrageServer.listen(barrageHost);
-  } catch {
-    barrageServer.close();
-    await barrageServer.listen(barrageHost, 0);
   }
 }
 
@@ -298,8 +301,80 @@ function setRelayInfo(info: RelayConnectionInfo): void {
   }
 }
 
-async function replaceProject(projectRoot: string): Promise<ReturnType<ProjectStore["getConfig"]>> {
-  const nextStore = ProjectStore.open(projectRoot, [createBlankProgram()]);
+function defaultBlockedWordFile(): string {
+  const appPath = app.getAppPath();
+  return app.isPackaged ? join(appPath, "block_words.txt") : resolve(appPath, "..", "..", "block_words.txt");
+}
+
+function loadDefaultBlockedWords(): readonly string[] {
+  const path = defaultBlockedWordFile();
+  if (!existsSync(path)) return [];
+  try {
+    return readBlockedWordFile(path);
+  } catch (error) {
+    console.warn("ShowOS 无法读取默认词库", error instanceof Error ? error.message : "");
+    return [];
+  }
+}
+
+async function selectProjectPath(mode: "create" | "existing"): Promise<string | undefined> {
+  if (mode === "create") {
+    const options: Electron.SaveDialogOptions = {
+      title: "新建 .show 工程",
+      buttonLabel: "新建并切换",
+      defaultPath: join(dirname(projectStore.root), "新建演出.show"),
+      filters: [{ name: "ShowOS 工程", extensions: ["show", "showos"] }]
+    };
+    const result = editorWindow ? await dialog.showSaveDialog(editorWindow, options) : await dialog.showSaveDialog(options);
+    if (result.canceled || !result.filePath) return undefined;
+    return /\.(?:showos|show)$/i.test(result.filePath) ? result.filePath : `${result.filePath}.show`;
+  }
+  const options: Electron.OpenDialogOptions = {
+    properties: ["openDirectory"],
+    title: "切换 Show（选择 .show 或 .showos 工程目录）",
+    buttonLabel: "切换 Show",
+    defaultPath: dirname(projectStore.root)
+  };
+  const result = editorWindow ? await dialog.showOpenDialog(editorWindow, options) : await dialog.showOpenDialog(options);
+  return result.canceled ? undefined : result.filePaths[0];
+}
+
+async function confirmProjectChange(): Promise<boolean> {
+  const status = runtimeAuthority.getSnapshot().state.programStatus;
+  if (!runtimeWindow && !mainOutputWindow && !secondaryOutputWindow && status !== "PLAYING" && status !== "PAUSED") return true;
+  const options: Electron.MessageBoxOptions = {
+    type: "question",
+    title: "切换 Show",
+    message: "切换工程将关闭当前中控和舞台输出。",
+    detail: "当前运行记录保存在原工程中。",
+    buttons: ["切换 Show", "取消"],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true
+  };
+  const result = editorWindow ? await dialog.showMessageBox(editorWindow, options) : await dialog.showMessageBox(options);
+  return result.response === 0;
+}
+
+async function selectAndReplaceProject(mode: "create" | "existing"): Promise<ReturnType<ProjectStore["getConfig"]> | null> {
+  if (projectDialogActive) return null;
+  projectDialogActive = true;
+  try {
+    const selected = await selectProjectPath(mode);
+    if (!selected) return null;
+    const path = resolve(selected);
+    const active = projectStore.root;
+    const sameProject = process.platform === "win32" ? path.toLowerCase() === active.toLowerCase() : path === active;
+    if (mode === "existing" && sameProject) return projectStore.getConfig();
+    if (!(await confirmProjectChange())) return null;
+    return await replaceProject(path, mode);
+  } finally {
+    projectDialogActive = false;
+  }
+}
+
+async function replaceProject(projectRoot: string, mode: "create" | "existing"): Promise<ReturnType<ProjectStore["getConfig"]>> {
+  const nextStore = ProjectStore.open(projectRoot, [createBlankProgram()], { mode, defaultBlockedWords: loadDefaultBlockedWords() });
   let nextAuthority: RuntimeAuthority;
   try {
     nextAuthority = new RuntimeAuthority(nextStore);
@@ -308,14 +383,14 @@ async function replaceProject(projectRoot: string): Promise<ReturnType<ProjectSt
     throw error;
   }
 
+  allowRuntimeClose = true;
   runtimeWindow?.close();
-  mainOutputWindow?.close();
-  secondaryOutputWindow?.close();
+  closeOutputWindows();
   projectStore?.close();
   projectStore = nextStore;
   runtimeAuthority = nextAuthority;
   await restartTerminalServer();
-  await applyBarrageConfiguration(projectStore.getConfig().barrageConfig);
+  await applyBarrageConfiguration(projectStore.getConfig().barrageConfig, true);
   broadcastRuntimeSnapshot();
   return projectStore.getConfig();
 }
@@ -323,7 +398,7 @@ async function replaceProject(projectRoot: string): Promise<ReturnType<ProjectSt
 app.whenReady().then(async () => {
   const showArgument = process.argv.find((argument) => argument.startsWith("--show="))?.slice("--show=".length);
   const defaultProject = join(app.getPath("userData"), "shows", "未命名演出.showos");
-  projectStore = ProjectStore.open(showArgument || defaultProject, [createBlankProgram()]);
+  projectStore = ProjectStore.open(showArgument || defaultProject, [createBlankProgram()], { defaultBlockedWords: loadDefaultBlockedWords() });
   runtimeAuthority = new RuntimeAuthority(projectStore);
   terminalServer = createTerminalServer();
   barrageServer = new BarrageServer(projectStore.getConfig().barrageConfig, broadcastBarrageSnapshot, (event) => projectStore.appendBarrageControlEvent(event), () => runtimeAuthority.getSnapshot().runtimeId);
@@ -356,19 +431,8 @@ app.whenReady().then(async () => {
     console.error(`ShowOS relay configuration ignored: ${message}`);
   }
   ipcMain.handle(DESKTOP_CHANNELS.getProjectConfig, () => projectStore.getConfig());
-  ipcMain.handle(DESKTOP_CHANNELS.openProject, async () => {
-    const options: Electron.OpenDialogOptions = {
-      properties: ["openDirectory"],
-      title: "打开 ShowOS 工程目录（请选择 .showos 文件夹）",
-      buttonLabel: "打开 Show",
-      defaultPath: dirname(projectStore.root)
-    };
-    const result = editorWindow
-      ? await dialog.showOpenDialog(editorWindow, options)
-      : await dialog.showOpenDialog(options);
-    const projectRoot = result.canceled ? undefined : result.filePaths[0];
-    return projectRoot ? replaceProject(projectRoot) : null;
-  });
+  ipcMain.handle(DESKTOP_CHANNELS.openProject, () => selectAndReplaceProject("existing"));
+  ipcMain.handle(DESKTOP_CHANNELS.createProject, () => selectAndReplaceProject("create"));
   ipcMain.handle(DESKTOP_CHANNELS.saveProjectPrograms, (_event, programs) => {
     const config = projectStore.savePrograms(programs);
     terminalServer.broadcast();
