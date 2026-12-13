@@ -38,6 +38,8 @@ import {
   getNextProgram,
   getProgramEstimatedDurationMs,
   getRuntimeElapsedMs,
+  isProgramVideo,
+  type PauseScreen,
   type BarrageSnapshot,
   type RuntimeCommand,
   type RuntimeProgram,
@@ -45,6 +47,8 @@ import {
 } from "@showos/domain";
 import type { InstructionRecord, ProjectConfig, ResourceRecord, RoleRecord } from "@showos/project-store";
 import logoUrl from "../../../resources/showos-mark.svg";
+import { StageMedia } from "./StageMedia";
+import { VideoProgress } from "./VideoProgress";
 import {
   copyText,
   createProject,
@@ -852,7 +856,7 @@ function RuntimeApp(): React.JSX.Element {
   const configurationPending = projectConfigurationRevision !== null && projectConfigurationRevision !== snapshot.configurationRevision;
   const applicableInstructions = getApplicableRuntimeInstructions(snapshot, projectConfig);
   const canLoadConfiguration = status === "READY" || status === "ENDED";
-  const isBlack = status === "READY" || status === "ENDED";
+  const isBlack = (status === "READY" && current.preStartBehavior === "BLACK") || (status === "ENDED" && current.postEndBehavior === "BLACK") || (status === "PAUSED" && snapshot.state.pauseScreen === "BLACK");
   const clockOffset = getRuntimeElapsedMs(snapshot, clockNow);
   const elapsedSeconds = Math.floor(clockOffset / 1000);
   const tenths = Math.floor((clockOffset % 1000) / 100);
@@ -882,6 +886,14 @@ function RuntimeApp(): React.JSX.Element {
         <time className="runtime-clock">{clockText}</time>
         <div className="runtime-progress"><i style={{ width: `${progress}%` }} /></div>
         <div className="runtime-time-summary"><span>{current.expectedDurationMs === null ? `估计时长 ${formatDuration(estimatedDurationMs)}` : `计划时长 ${formatDuration(estimatedDurationMs)}`}</span><strong className={overtimeMs > 0 ? "overtime" : ""}>{remainingLabel}</strong></div>
+        <label className="runtime-pause-screen">暂停画面
+          <select value={snapshot.state.pauseScreen ?? "FREEZE"} onChange={(event) => void command({ type: "SET_PAUSE_SCREEN", mode: event.target.value as PauseScreen })}>
+            <option value="FREEZE">保持上一帧</option><option value="BLACK">黑屏</option>
+          </select>
+        </label>
+        {isProgramVideo(current.mainStageLabel) && <VideoProgress key={current.id + ":" + (snapshot.state.playbackEpoch ?? 0)}
+          path={current.mainStageLabel} snapshot={snapshot} now={clockNow}
+          onSeek={(positionMs) => void command({ type: "SEEK_PROGRAM_MEDIA", programId: current.id, positionMs })} />}
         {barrage && <div className={`runtime-barrage-bar ${barrage.config.layerMode === "HTML" ? "html-mode" : ""}`}><div><span>{barrage.config.layerMode === "HTML" ? "HTML 弹幕图层" : `ShowOS 原生弹幕 · ${[barrage.config.internalServiceEnabled ? "内网" : "", barrage.config.bilibiliEnabled ? "B站" : "", barrage.config.napCatEnabled ? "QQ群" : ""].filter(Boolean).join(" + ") || "无来源"}`}</span><strong className={barrage.displayEnabled ? "barrage-on" : ""}>{barrage.config.layerMode === "HTML" && !barrage.config.htmlLayerPath ? "未选择图层资源" : barrage.displayEnabled ? "显示中" : "隐藏"}</strong></div><button className="button runtime-secondary" disabled={barrage.config.layerMode === "HTML" && !barrage.config.htmlLayerPath} onClick={() => void barrageCommand({ type: barrage.displayEnabled ? "HIDE" : "SHOW" })}>{barrage.displayEnabled ? "隐藏弹幕" : "显示弹幕"}</button>{barrage.config.layerMode === "NATIVE" && <><button className="button runtime-secondary" onClick={() => void barrageCommand({ type: "CLEAR" })}>清屏</button><label>字号<input type="range" min="16" max="96" value={barrage.config.fontSizePx} onChange={(event) => void barrageCommand({ type: "UPDATE_VISUALS", fontSizePx: Number(event.target.value), opacity: barrage.config.opacity, speedSeconds: barrage.config.speedSeconds })} /></label><label>透明度<input type="range" min="10" max="100" value={Math.round(barrage.config.opacity * 100)} onChange={(event) => void barrageCommand({ type: "UPDATE_VISUALS", fontSizePx: barrage.config.fontSizePx, opacity: Number(event.target.value) / 100, speedSeconds: barrage.config.speedSeconds })} /></label></>}</div>}
         {configurationPending && <div className="runtime-config-pending"><div><strong>工程有待载入更新</strong><span>当前 Runtime 配置 Rev. {snapshot.configurationRevision}，工程配置 Rev. {projectConfigurationRevision}。{canLoadConfiguration ? "可在当前安全状态载入。" : "当前节目结束后才能载入。"}</span></div><button className="button runtime-secondary" disabled={!canLoadConfiguration} onClick={() => void loadLatestConfiguration()}><RefreshCw size={15} />载入最新配置</button></div>}
         {error && <div className="runtime-error">{error}</div>}
@@ -903,7 +915,7 @@ function RuntimeApp(): React.JSX.Element {
 function OutputApp({ target }: { target: "main" | "secondary" }): React.JSX.Element {
   const [snapshot, setSnapshot] = useState<RuntimeSnapshot | null>(null);
   const [barrage, setBarrage] = useState<BarrageSnapshot | null>(null);
-  const [resourceUrl, setResourceUrl] = useState<string | null>(null);
+  const [source, setSource] = useState<{ label: string; url: string | null } | null>(null);
   const [barrageLayerUrl, setBarrageLayerUrl] = useState<string | null>(null);
   useEffect(() => {
     void getRuntimeSnapshot().then(setSnapshot);
@@ -913,29 +925,43 @@ function OutputApp({ target }: { target: "main" | "secondary" }): React.JSX.Elem
     void getBarrageSnapshot().then(setBarrage);
     return subscribeBarrage(setBarrage);
   }, []);
+
   const current = snapshot ? getCurrentProgram(snapshot) : null;
+  const label = current ? target === "main" ? current.mainStageLabel : current.secondaryStageLabel : "";
   useEffect(() => {
-    if (!current) return;
-    const label = target === "main" ? current.mainStageLabel : current.secondaryStageLabel;
-    setResourceUrl(null);
-    void getResourceUrl(label).then(setResourceUrl);
-  }, [current, target]);
+    let active = true;
+    if (label) void getResourceUrl(label).then((url) => {
+      if (active) setSource({ label, url });
+    }).catch(() => { if (active) setSource({ label, url: null }); });
+    return () => { active = false; };
+  }, [label]);
   useEffect(() => {
     const path = barrage?.config.layerMode === "HTML" ? barrage.config.htmlLayerPath : "";
     setBarrageLayerUrl(null);
     if (path) void getResourceUrl(path).then(setBarrageLayerUrl);
   }, [barrage?.config.htmlLayerPath, barrage?.config.layerMode]);
   if (!snapshot || !current) return <div className="output-surface output-loading">正在准备输出…</div>;
+
   const status = snapshot.state.programStatus;
-  const isBlack = target === "main" && (status === "READY" || status === "ENDED") && current.preStartBehavior === "BLACK";
-  const label = target === "main" ? current.mainStageLabel : current.secondaryStageLabel;
-  const isHtml = label.toLowerCase().endsWith(".html") || current.secondaryStageKind === "HTML_WIDGET";
-  const isVideo = /\.(mp4|webm|mov|m4v)$/i.test(label);
+  const isBlack = target === "main" && (
+    (status === "READY" && current.preStartBehavior === "BLACK") ||
+    (status === "PAUSED" && snapshot.state.pauseScreen === "BLACK") ||
+    (status === "ENDED" && current.postEndBehavior === "BLACK")
+  );
+  const resourceUrl = source?.label === label ? source.url : null;
+  const isHtml = /\.html?$/i.test(label) || (target === "secondary" && current.secondaryStageKind === "HTML_WIDGET");
+  const isVideo = isProgramVideo(label);
   const isImage = /\.(png|jpe?g|webp|gif)$/i.test(label);
   const isAudio = /\.(mp3|wav|m4a|aac|ogg)$/i.test(label);
+  const playbackKey = `${snapshot.runtimeId}:${current.id}:${snapshot.state.playbackEpoch ?? 0}`;
   return <main className={`output-surface ${isBlack ? "output-black" : ""}`} aria-label={target === "main" ? "主屏输出" : "舞台副屏输出"}>
-    {isBlack ? <span className="output-black-label">MAIN OUTPUT</span> : resourceUrl && isHtml ? <iframe title={`${target === "main" ? "主屏" : "舞台副屏"} HTML 小组件`} sandbox="allow-scripts" src={resourceUrl} /> : resourceUrl && isVideo ? <video src={resourceUrl} autoPlay={status === "PLAYING"} controls={false} muted={status !== "PLAYING"} /> : resourceUrl && isImage ? <img src={resourceUrl} alt="" /> : resourceUrl && isAudio ? <div className="output-fallback"><small>{target === "main" ? "MAIN STAGE" : "SECONDARY STAGE"}</small><h1>{current.name}</h1><audio src={resourceUrl} autoPlay={status === "PLAYING"} /></div> : <div className="output-fallback"><small>{target === "main" ? "MAIN STAGE" : "SECONDARY STAGE"}</small><h1>{current.name}</h1><p>{label ? "资源不可用或格式尚未支持" : "未配置输出资源"}</p></div>}
+    {resourceUrl && isHtml && <iframe key={playbackKey} title={`${target === "main" ? "主屏" : "舞台副屏"} HTML 小组件`} sandbox="allow-scripts" src={resourceUrl} />}
+    {resourceUrl && isVideo && <StageMedia key={playbackKey} src={resourceUrl} kind="VIDEO" snapshot={snapshot} useVideoPosition={target === "main"} />}
+    {resourceUrl && isImage && <img src={resourceUrl} alt="" />}
+    {resourceUrl && isAudio && <div className="output-fallback"><small>{target === "main" ? "MAIN STAGE" : "SECONDARY STAGE"}</small><h1>{current.name}</h1><StageMedia key={playbackKey} src={resourceUrl} kind="AUDIO" snapshot={snapshot} useVideoPosition={false} /></div>}
+    {!(resourceUrl && (isHtml || isVideo || isImage || isAudio)) && <div className="output-fallback"><small>{target === "main" ? "MAIN STAGE" : "SECONDARY STAGE"}</small><h1>{current.name}</h1><p>{label ? "资源不可用或格式尚未支持" : "未配置输出资源"}</p></div>}
     {barrage && <BarrageOverlay snapshot={barrage} target={target} htmlLayerUrl={barrageLayerUrl} />}
+    {isBlack && <div className="output-black-cover" aria-hidden="true" />}
   </main>;
 }
 
