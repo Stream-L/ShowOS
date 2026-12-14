@@ -90,7 +90,7 @@ function createWindow(windowName: WindowName): BrowserWindow {
     minWidth: isOutput ? 640 : isRuntime ? 1120 : 1180,
     minHeight: isOutput ? 360 : isRuntime ? 720 : 760,
     title: isOutput ? `ShowOS ${target === "main" ? "MAIN" : "SECONDARY"}` : isRuntime ? "ShowOS 中控" : "ShowOS",
-    backgroundColor: isOutput ? "#000000" : isRuntime ? "#121918" : "#f3f5f4",
+    backgroundColor: isOutput ? "#000000" : isRuntime ? "#0b0b0b" : "#090909",
     frame: !isOutput || screen.getAllDisplays().length === 1,
     show: false,
     webPreferences: {

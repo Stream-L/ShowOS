@@ -1,0 +1,71 @@
+.theme-toggle { position: absolute; right: 12px; bottom: 48px; left: 12px; min-height: 38px; display: flex; align-items: center; gap: 10px; border: 1px solid var(--line); border-radius: 5px; padding: 0 11px; background: #fff; color: var(--ink); text-align: left; }
+.theme-toggle span { font-size: 10px; font-weight: 700; }
+.theme-toggle:hover { background: var(--soft); }
+
+/* Night theme for the preparation workspace and stage windows. */
+@scope (:root[data-theme="dark"]) {
+:scope {
+  color: #ededed;
+  background: #090909;
+  --ink: #ededed;
+  --muted: #a0a0a0;
+  --line: #383838;
+  --soft: #202020;
+  --accent: #d8d8d8;
+  --accent-dark: #b8b8b8;
+  --accent-pale: #303030;
+  --amber: #c8c8c8;
+  --amber-pale: #292929;
+  --danger: #d0d0d0;
+  --runtime: #0b0b0b;
+  --workspace-panel: #191b1d;
+  --workspace-highlight: #222a28;
+  --workspace-active: #85d5b9;
+  --workspace-attention: #efbd72;
+  color-scheme: dark;
+}
+body { background: #090909; }
+.editor-shell { background: #111; color: #ededed; }
+.editor-shell button, .editor-shell input, .editor-shell select,
+.editor-shell textarea { color: #e6e6e6 !important; }
+.editor-topbar, .page-header { background: #141414; }
+.editor-sidebar { background: #0d0d0d; }
+.editor-sidebar nav button:hover { background: #222; }
+.editor-sidebar nav button.active { background: #292929; }
+.theme-toggle, .theme-toggle:hover { background: #222; }
+.button.primary, .button.primary:hover { background: #3a3a3a; }
+.button.secondary { background: #242424; }
+.program-rail { background: #151515; }
+.program-rail li button:hover { background: #222; }
+.program-rail li button.selected { background: #2a2a2a; }
+.mode-chip { background: #303030; }
+input, select, textarea { background: #1b1b1b; }
+.resource-row, .transition-flow, .instruction-row:hover, .path-band,
+.data-table .table-head, .instruction-preview, .terminal-info { background: #202020; }
+.resource-kind, .resource-kind.warm { background: #333; }
+.editor-error { background: #242424; }
+.progress, .terminal-progress { background: #303030; }
+.progress i, .terminal-progress i { background: #aaa; }
+.role-grid > button, .access-panel, .resource-picker-list > button { background: #1a1a1a; }
+.role-icon, .check-icon.pass, .check-icon.warn,
+.access-panel-heading > span, .access-panel-heading > span.warm { background: #303030; }
+.terminal-stage { background: #090909; }
+.phone-frame { background: #050505; }
+.terminal-screen { background: #151515; color: #ededed; }
+.terminal-screen select { color: #e6e6e6; }
+.terminal-prompt { background: #292929; }
+.modal-backdrop { background: rgba(0,0,0,.84); }
+.modal { background: #151515; color: #ededed; }
+.system-health i, .sync i, .device-line i, .relay-status-dot,
+.relay-status-panel.connected .relay-status-dot,
+.relay-status-panel.error .relay-status-dot { background: #aaa; }
+.output-black { background: #000; }
+.role-access-settings, .barrage-service-toggle, .barrage-source-card, .barrage-policy-panel { background: #191919; }
+.runtime-loading { background: #111; }
+.editor-shell .button.primary { border-color: #72c7a6; background: #a1e4ca; color: #10332a !important; }
+.editor-shell .button.primary:hover:not(:disabled) { background: #bdf0dc; }
+.barrage-join-panel { background: #202020; }
+.relay-status-panel, .relay-status-panel.connected, .relay-status-panel.error { background: #1c1c1c; }
+.output-surface { background: #101010; }
+.barrage-html-layer { background: transparent; }
+}

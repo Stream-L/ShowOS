@@ -43,6 +43,7 @@ import {
   type RuntimeProgram,
   type RuntimeSnapshot
 } from "@showos/domain";
+import { ThemeToggle } from "./ThemeToggle";
 import type { InstructionRecord, ProjectConfig, ResourceRecord, RoleRecord } from "@showos/project-store";
 import logoUrl from "../../../resources/showos-mark.svg";
 import {
@@ -149,8 +150,8 @@ export function App(): React.JSX.Element {
   if (!window.showOS && !import.meta.env.DEV) {
     return <div className="runtime-loading"><strong>ShowOS 桌面桥接不可用</strong><span>请从启动ShowOS.cmd 启动桌面应用，不要直接打开网页文件。</span></div>;
   }
-  if (windowName === "output") return <OutputApp target={new URLSearchParams(window.location.search).get("target") === "secondary" ? "secondary" : "main"} />;
-  return windowName === "runtime" ? <RuntimeApp /> : <EditorApp />;
+  if (windowName === "output") return <><ThemeToggle visible={false} /><OutputApp target={new URLSearchParams(window.location.search).get("target") === "secondary" ? "secondary" : "main"} /></>;
+  return windowName === "runtime" ? <><ThemeToggle visible={false} /><RuntimeApp /></> : <EditorApp />;
 }
 
 function EditorApp(): React.JSX.Element {
@@ -442,6 +443,7 @@ function EditorApp(): React.JSX.Element {
             <span className="nav-section live">执行</span>
             <button className="runtime-launch" onClick={() => void openRuntimeWindow().catch(showError)}><MonitorPlay size={18} /><span>打开中控窗口</span><SquareArrowOutUpRight size={14} /></button>
           </nav>
+          <ThemeToggle visible />
           <div className="revision"><span>工程版本</span><strong>Rev. {config.configurationRevision}</strong></div>
         </aside>
         <main className="editor-main">
