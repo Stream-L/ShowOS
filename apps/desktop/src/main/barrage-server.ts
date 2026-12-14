@@ -54,6 +54,18 @@ export class BarrageServer {
     return this.#snapshot;
   }
 
+  resetForProject(config: BarrageConfig): void {
+    this.#cooldowns.clear();
+    this.#snapshot = {
+      revision: this.#snapshot.revision + 1,
+      generation: this.#snapshot.generation + 1,
+      displayEnabled: false,
+      config: normalizeBarrageConfig(config),
+      messages: []
+    };
+    this.#publish();
+  }
+
   updateConfig(config: BarrageConfig): BarrageSnapshot {
     this.#snapshot = { ...this.#snapshot, revision: this.#snapshot.revision + 1, config: normalizeBarrageConfig(config) };
     this.#publish();

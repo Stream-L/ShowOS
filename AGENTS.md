@@ -54,6 +54,17 @@ Read these documents before changing product behavior:
     audio, apply output preparation behavior, and default to black plus manual
     start. Automatic start must be an explicit per-Program choice.
 
+## Keep the Development Guide Current
+
+- Read [项目架构与开发指南.md](项目架构与开发指南.md) before deciding where to add
+  or change a feature.
+- If a change affects module responsibilities, source paths, entry points, IPC
+  or network contracts, persisted data, feature extension points, build, or
+  release workflows, update the guide in the same change before marking the task
+  complete. Check the relevant paths and commands against the implementation.
+- Keep the guide focused on how the current source works. Update linked design
+  or operational documents when their specific instructions change.
+
 ## Repository Boundaries
 
 - `apps/desktop`: Electron application, local service, control UI, and outputs.

@@ -11,6 +11,7 @@ import {
 const api: ShowOSDesktopApi = {
   getProjectConfig: () => ipcRenderer.invoke(DESKTOP_CHANNELS.getProjectConfig) as Promise<ProjectConfig>,
   openProject: () => ipcRenderer.invoke(DESKTOP_CHANNELS.openProject) as Promise<ProjectConfig | null>,
+  createProject: () => ipcRenderer.invoke(DESKTOP_CHANNELS.createProject) as Promise<ProjectConfig | null>,
   saveProjectPrograms: (programs) => ipcRenderer.invoke(DESKTOP_CHANNELS.saveProjectPrograms, programs) as Promise<ProjectConfig>,
   saveProjectRoles: (roles: readonly RoleRecord[]) => ipcRenderer.invoke(DESKTOP_CHANNELS.saveProjectRoles, roles) as Promise<ProjectConfig>,
   saveProjectInstructions: (instructions: readonly InstructionRecord[]) => ipcRenderer.invoke(DESKTOP_CHANNELS.saveProjectInstructions, instructions) as Promise<ProjectConfig>,
