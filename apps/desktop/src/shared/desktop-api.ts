@@ -19,6 +19,8 @@ export const DESKTOP_CHANNELS = {
   getProjectConfig: "project:get-config",
   openProject: "project:open",
   createProject: "project:create",
+  saveProject: "project:save",
+  saveProjectAs: "project:save-as",
   saveProjectPrograms: "project:save-programs",
   saveProjectRoles: "project:save-roles",
   saveProjectInstructions: "project:save-instructions",
@@ -41,6 +43,8 @@ export interface ShowOSDesktopApi {
   getProjectConfig(): Promise<ProjectConfig>;
   openProject(): Promise<ProjectConfig | null>;
   createProject(): Promise<ProjectConfig | null>;
+  saveProject(): Promise<ProjectConfig>;
+  saveProjectAs(): Promise<ProjectConfig | null>;
   saveProjectPrograms(programs: readonly RuntimeSnapshot["programs"][number][]): Promise<ProjectConfig>;
   saveProjectRoles(roles: readonly RoleRecord[]): Promise<ProjectConfig>;
   saveProjectInstructions(instructions: readonly InstructionRecord[]): Promise<ProjectConfig>;

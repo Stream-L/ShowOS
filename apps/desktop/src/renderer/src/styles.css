@@ -53,6 +53,7 @@ button:disabled { cursor: default; opacity: .42; }
 .runtime-launch svg:last-child { margin-left: auto; }
 .revision { position: absolute; right: 22px; bottom: 20px; left: 22px; display: flex; justify-content: space-between; font-size: 10px; }
 .revision span { color: var(--muted); }
+.project-save-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 12px 28px; border-top: 1px solid var(--line); background: var(--workspace-panel, #fff); }
 .editor-main { min-width: 0; height: calc(100vh - 64px); overflow: auto; }
 .page-header { min-height: 96px; display: flex; align-items: center; justify-content: space-between; padding: 20px 28px; border-bottom: 1px solid var(--line); background: #fbfcfb; }
 .page-header > div:first-child > span { color: var(--accent); font-size: 9px; font-weight: 800; }

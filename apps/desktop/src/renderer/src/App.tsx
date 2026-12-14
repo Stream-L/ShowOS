@@ -64,6 +64,8 @@ import {
   openRuntimeWindow,
   saveProjectInstructions,
   saveProjectPrograms,
+  saveProject,
+  saveProjectAs,
   saveProjectRoles,
   saveBarrageConfig,
   saveTerminalAccessConfig,
@@ -453,6 +455,10 @@ function EditorApp(): React.JSX.Element {
           {view === "barrage" && <BarrageSettingsViewV2 config={config} resources={resources} info={barrageInfo} relayInfo={relayInfo} onUpdate={commitBarrageConfig} />}
           {view === "preflight" && <PreflightView config={config} resources={resources} onRefresh={() => void refreshResources()} />}
           {view === "terminal" && <TerminalView terminalInfo={terminalInfo} barrageInfo={barrageInfo} onBack={() => setView("programs")} />}
+          {view === "overview" && <div className="project-save-actions" role="group" aria-label="保存工程">
+            <button className="button secondary" disabled={projectChanging} onClick={() => void handleProjectChange(saveProjectAs)}>另存为</button>
+            <button className="button primary" disabled={projectChanging || saveState === "saving"} onClick={() => queueSave(config, saveProject)}>保存</button>
+          </div>}
         </main>
       </div>
       {roleDraft && <RoleDialog key={roleDraft.id} role={roleDraft} canDelete={roles.some((item) => item.id === roleDraft.id)} programs={programs} instructions={instructions.filter((item) => item.roleId === roleDraft.id)} terminalInfo={terminalInfo} onManageTerminal={() => void showTerminalInfo()} onClose={() => { setRoleDraft(null); setTerminalInfo(null); }} onSave={saveRole} onDelete={deleteRole} />}
